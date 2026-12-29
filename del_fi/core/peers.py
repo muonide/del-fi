@@ -37,7 +37,6 @@ from collections.abc import Callable
 
 from del_fi.core.formatter import byte_len
 from del_fi.core.fsutil import write_atomic
-from del_fi.core.knowledge import index_slugs
 from del_fi.core.text import tokenize
 
 log = logging.getLogger("del_fi.core.peers")
@@ -227,6 +226,8 @@ class GossipDirectory:
 
     def __init__(self, cfg: dict):
         self.cfg = cfg
+        self.topics_source: Callable[[], list[str]] = list
+        self.model_source: Callable[[], str] = lambda: str(cfg.get("model", ""))
         gossip = _gossip_cfg(cfg)
         self.enabled: bool = bool(gossip.get("enabled", False))
         self.announce_interval: float = float(
@@ -310,8 +311,8 @@ class GossipDirectory:
     def announce(self) -> str:
         """This node's announcement, trimmed to fit one message."""
         name = _clean_name(self.cfg.get("node_name", "")) or "UNNAMED"
-        model = _clean_model(self.cfg.get("model", "")) or "unknown"
-        max_bytes = self.cfg.get("max_response_bytes", 230)
+        model = _clean_model(self.model_source()) or "unknown"
+        max_bytes = self.cfg.get("max_response_bytes", 200)
         topics: list[str] = []
         for topic in self.local_topics():
             candidate = _format_announcement(name, topics + [topic], model)
@@ -321,22 +322,15 @@ class GossipDirectory:
         return _format_announcement(name, topics, model)
 
     def local_topics(self) -> list[str]:
-        """This node's topics: wiki page slugs from wiki/index.md."""
-        try:
-            index = os.path.join(self.cfg.get("wiki_folder", "./wiki"), "index.md")
-            if os.path.exists(index):
-                with open(index, encoding="utf-8") as f:
-                    return _clean_topics(index_slugs(f.read()))
-        except OSError as e:
-            log.warning(f"could not read local topics: {e}")
-        return []
+        """This node's topics: the names in its top menu (set by node.py)."""
+        return _clean_topics(self.topics_source())
 
     def announce_loop(self, send_broadcast: Callable[[str, int], bool], stop: threading.Event):
         """Broadcast this node's announcement every announce_interval seconds.
 
         The first one waits a random 1–5 minutes, and each interval is
         jittered ±10%, so nodes that reboot together after a power cut do
-        not all transmit at once. Nodes with no wiki topics stay quiet.
+        not all transmit at once. Nodes with nothing to read stay quiet.
         """
         if not self.enabled:
             return
@@ -347,7 +341,7 @@ class GossipDirectory:
                 if send_broadcast(self.announce(), self.channel):
                     log.info("gossip: announcement sent")
             else:
-                log.debug("gossip: no wiki topics yet — not announcing")
+                log.debug("gossip: no topics yet, not announcing")
             if stop.wait(self.announce_interval * random.uniform(0.9, 1.1)):
                 return
 

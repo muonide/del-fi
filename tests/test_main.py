@@ -1,5 +1,6 @@
-"""Tests for main.py — logging setup, model warm-up, command line."""
+"""Tests for main.py — logging, --check, command line."""
 
+import contextlib
 import io
 import logging
 import os
@@ -9,6 +10,8 @@ import unittest
 import unittest.mock
 
 import main
+from del_fi.node import build_node
+from tests._support import FakeEngine, TempDirTest, make_config
 
 
 class TestLogFormatter(unittest.TestCase):
@@ -39,55 +42,61 @@ class TestLogFormatter(unittest.TestCase):
 
 
 class TestSetupLogging(unittest.TestCase):
-    def test_httpx_request_logs_suppressed_at_info(self):
+    def test_simulator_logs_to_the_file_only(self):
         root = logging.getLogger()
         before, level = list(root.handlers), root.level
-        httpx_level = logging.getLogger("httpx").level
-        try:
-            main.setup_logging("info")
-            self.assertEqual(logging.getLogger("httpx").level, logging.WARNING)
-        finally:
-            for h in list(root.handlers):
-                if h not in before:
-                    root.removeHandler(h)
-            root.setLevel(level)
-            logging.getLogger("httpx").setLevel(httpx_level)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "logs", "delfi.log")
+            try:
+                main.setup_logging("info", path, simulator=True)
+                logging.getLogger("del_fi.test").info("hello")
+                added = [h for h in root.handlers if h not in before]
+            finally:
+                for h in list(root.handlers):
+                    if h not in before:
+                        root.removeHandler(h)
+                        h.close()
+                root.setLevel(level)
+            with open(path, encoding="utf-8") as f:
+                self.assertIn("hello", f.read())
+        self.assertEqual(len(added), 1)
 
 
-class _FakeWiki:
-    def __init__(self, available):
-        self.available = available
-        self.warm_ups = 0
+class TestNode(TempDirTest):
+    """node.py: a model server that starts after Del-Fi is still found."""
 
-    def warm_up(self):
-        self.warm_ups += 1
+    def test_engine_that_comes_up_later_is_used(self):
+        node = build_node(make_config(self.tmp))
+        node.cfg["engine"] = "auto"
+        late = FakeEngine()
+        with unittest.mock.patch("del_fi.node.create_engine", return_value=late):
+            node.check_models()
+        self.assertIs(node.engine, late)
+        self.assertEqual(len(late.calls), 1)                 # loaded before anyone asks
+        self.assertIn("0.8", node.router.respond("!a", "how long is the cedar trail?")[0])
 
-    def check_ollama(self):
-        self.available = True
-        return True
-
-
-class _Stop:
-    """stop.wait() returns these values in turn, then True (stop)."""
-
-    def __init__(self, *waits):
-        self.waits = list(waits)
-
-    def wait(self, timeout=None):
-        return self.waits.pop(0) if self.waits else True
+    def test_chat_turned_off_stays_off(self):
+        node = build_node(make_config(self.tmp))
+        node.check_models()
+        self.assertFalse(node.engine.available)
 
 
-class TestHealthCheck(unittest.TestCase):
-    def test_model_is_loaded_at_startup(self):
-        wiki = _FakeWiki(available=True)
-        main.ollama_health_check(wiki, _Stop())
-        self.assertEqual(wiki.warm_ups, 1)
+class TestCheck(TempDirTest):
+    def check(self, files):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main.run_check(make_config(self.tmp, files))
+        return code, out.getvalue()
 
-    def test_model_is_loaded_when_ollama_comes_back(self):
-        wiki = _FakeWiki(available=False)
-        main.ollama_health_check(wiki, _Stop(False))
-        self.assertTrue(wiki.available)
-        self.assertEqual(wiki.warm_ups, 1)
+    def test_shows_the_menus(self):
+        code, out = self.check(None)
+        self.assertEqual(code, 0)
+        self.assertIn("   2 Cedar Trail loop", out)
+
+    def test_nothing_to_read(self):
+        code, out = self.check({})
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing to read yet", out)
 
 
 class TestCommandLine(unittest.TestCase):
@@ -122,7 +131,6 @@ class TestCommandLine(unittest.TestCase):
         cfg, path = run.call_args.args
         self.assertEqual(path, "questions.txt")
         self.assertEqual(cfg["model"], "gemma3:1b")
-        self.assertEqual(cfg["max_context_tokens"], 512)  # gemma3:1b's profile
         self.assertEqual(logging.getLogger("del_fi").level, logging.WARNING)
 
     def test_bench_without_a_file_uses_topics(self):

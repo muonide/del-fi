@@ -22,22 +22,13 @@ def _cfg(tmpdir, gossip=None, peers=None, sync=None, **extra):
     cfg = {
         "node_name": "RIDGELINE",
         "model": "gemma3:4b-it-qat",
-        "max_response_bytes": 230,
-        "wiki_folder": os.path.join(tmpdir, "wiki"),
+        "max_response_bytes": 200,
         "_cache_dir": os.path.join(tmpdir, "cache"),
         "_gossip_dir": os.path.join(tmpdir, "gossip"),
         "mesh_knowledge": mk,
     }
     cfg.update(extra)
     return cfg
-
-
-def _write_index(tmpdir, slugs):
-    wiki = os.path.join(tmpdir, "wiki")
-    os.makedirs(wiki, exist_ok=True)
-    rows = "\n".join(f"| [[{s}]] | See [[not-a-topic]]. | tag | 2026-01-01 |" for s in slugs)
-    with open(os.path.join(wiki, "index.md"), "w") as f:
-        f.write("| Page | Summary | Tags | Updated |\n|---|---|---|---|\n" + rows + "\n")
 
 
 ANNOUNCE = "DEL-FI:1:ANNOUNCE:VALLEY-ORACLE:topics=geology,mining,local-history:model=llama3.2:3b"
@@ -166,18 +157,17 @@ class TestGossipDirectory(unittest.TestCase):
         self.assertEqual(self._dir().peer_count, 0)
 
     def test_announce_fits_one_message_and_parses_back(self):
-        _write_index(self.tmpdir, [f"topic-number-{i:02d}" for i in range(40)])
         d = self._dir()
+        d.topics_source = lambda: [f"topic-number-{i:02d}" for i in range(40)]
         text = d.announce()
-        self.assertLessEqual(len(text.encode("utf-8")), 230)
+        self.assertLessEqual(len(text.encode("utf-8")), 200)
         name, topics, model = parse_announcement(text)
         self.assertEqual((name, model), ("RIDGELINE", "gemma3:4b-it-qat"))
         self.assertTrue(topics and all(t.startswith("topic-number-") for t in topics))
-        self.assertNotIn("not-a-topic", text)
 
     def test_announce_loop_broadcasts_on_channel_until_stopped(self):
-        _write_index(self.tmpdir, ["geology"])
         d = self._dir(channel=2)
+        d.topics_source = lambda: ["geology"]
         sent: list[tuple[str, int]] = []
         stop = threading.Event()
 

@@ -23,8 +23,8 @@ assignees: ''
 | OS | <!-- e.g. Raspberry Pi OS Bookworm, Ubuntu 24.04, macOS 15 --> |
 | Python version | <!-- python3 --version --> |
 | Del-Fi version / commit | <!-- git rev-parse --short HEAD --> |
-| Ollama version | <!-- ollama --version --> |
-| LLM model | <!-- e.g. gemma3:4b-it-qat --> |
+| Ollama or LiteRT-LM version | <!-- ollama --version --> |
+| LLM model | <!-- e.g. gemma4:e2b --> |
 | Mesh adapter | <!-- meshtastic-serial / meshtastic-tcp / meshtastic-ble / meshcore / simulator --> |
 | Hardware | <!-- e.g. Raspberry Pi 5 8GB, Mac Mini M4 --> |
 

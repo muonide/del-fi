@@ -1,8 +1,5 @@
 # Del-Fi — Mesh Adapter Specification
 
-<!-- Parent: .claude/claude.md §6 -->
-<!-- Related: spec-config.md §mesh keys -->
-
 ---
 
 ## 1. MeshAdapter ABC
@@ -92,10 +89,7 @@ messages, and duplicate packet IDs, then:
 ### 2.3 Rate limiting
 
 Adapters do **not** rate-limit. Rate limiting is protocol-agnostic and lives
-in the `Dispatcher`, so every adapter gets the same behaviour: one question
-per `rate_limit_seconds` per sender, commands exempt (except `!retry`), and
-one "slow down" reply per window instead of a silent drop. See
-`.claude/spec-router.md §5`.
+in the `Dispatcher`, so every adapter gets the same behaviour.
 
 ### 2.4 Message deduplication
 
@@ -181,50 +175,11 @@ File: `del_fi/mesh/simulator.py`
 Used for development and testing. Reads messages from stdin, writes to stdout.
 No radio hardware required.
 
-### 4.1 Message format
+A line is a message from `!sim00001`. `!a1b2c3d4> text` writes as someone
+else. Replies are printed with the time and who they are for. Logs go to
+`del_fi.log`, because stdout is the chat.
 
-Input lines (stdin):
-
-```
-!a1b2c3d4> message text here
-```
-
-The prefix `!a1b2c3d4>` specifies the sender node ID. If omitted, the default
-sender ID `!simulator` is used.
-
-Output (stdout):
-
-```
-[RIDGELINE → !a1b2c3d4] Response text here
-```
-
-### 4.2 Colorized output
-
-The simulator uses ANSI colors to distinguish participants. Colors are suppressed
-if stdout is not a TTY (`sys.stdout.isatty()` is False).
-
-| Role | Color | ANSI |
-|------|-------|------|
-| Outgoing (oracle) | Cyan | `\033[36m` |
-| Incoming (user) | Yellow | `\033[33m` |
-| System / info | Dim | `\033[2m` |
-
-```
-\033[2m[sim] Enter messages as: !nodeID> text  (or just: text)\033[0m
-\033[33m!a1b2c3d4> what birds are common here?\033[0m
-\033[36m[RIDGELINE → !a1b2c3d4] Common species: Clark's Nutcracker, Stellar's Jay,\033[0m
-\033[36mAmerican Dipper. Peak activity May–Sept at elevation.\033[0m
-```
-
-### 4.3 Implementation notes
-
-- The simulator reads from `sys.stdin` in the main thread and calls `self._callback()`.
-- `send_dm()` writes to `sys.stdout`.
-- The inter-chunk delay is suppressed in simulator mode (config override `chunk_delay_seconds: 0`).
-- `KeyboardInterrupt` in simulator mode triggers clean shutdown via the normal
-  SIGINT handler — the simulator does not catch it independently.
-
-### 4.4 Usage
+### 4.1 Usage
 
 ```bash
 python main.py --simulator [--config PATH]

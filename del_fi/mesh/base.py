@@ -7,7 +7,7 @@ from abc import ABC, abstractmethod
 class MeshAdapter(ABC):
     """Contract that every mesh adapter must fulfil.
 
-    The oracle core (router, wiki, formatter) never touches radio
+    The oracle core (router, library, models) never touches radio
     details — it just reads from ``msg_queue`` and calls ``send_dm``.
 
     Lifecycle

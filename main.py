@@ -2,9 +2,9 @@
 
 Usage:
   python main.py [--config PATH] [--simulator]
-  python main.py --build-wiki [--config PATH]
-  python main.py --lint-wiki  [--config PATH]
-  python main.py --bench [QUESTIONS_FILE] [--model NAME]
+  python main.py --check                      show the menus and any problems
+  python main.py --gui                        preview and fix them in a browser
+  python main.py --bench [SCRIPT] [--model NAME]
 """
 
 import argparse
@@ -14,17 +14,17 @@ import os
 import queue
 import signal
 import sys
+import textwrap
 import threading
 import time
 
 from del_fi import __version__
 from del_fi.config import load_config
 from del_fi.core.dispatcher import Dispatcher
-from del_fi.core.facts import FactStore
-from del_fi.core.knowledge import WikiEngine
-from del_fi.core.peers import GossipDirectory, PeerCache
-from del_fi.core.router import Router
+from del_fi.core.formatter import byte_len
+from del_fi.library.library import Library
 from del_fi.mesh import create_interface
+from del_fi.node import Node, background, build_node
 
 VERSION = __version__
 
@@ -65,8 +65,6 @@ def setup_logging(level: str, log_file: str = "", simulator: bool = False):
     for handler in handlers:
         handler.setFormatter(_DelFiFormatter())
         root.addHandler(handler)
-    # The ollama client's HTTP library logs every request at INFO.
-    logging.getLogger("httpx").setLevel(max(numeric, logging.WARNING))
 
 
 def default_log_file(cfg: dict, simulator: bool) -> str:
@@ -79,189 +77,99 @@ def default_log_file(cfg: dict, simulator: bool) -> str:
 # ─────────────────────────── Banner ───────────────────────────────────────
 
 
-def print_banner(cfg: dict, wiki: WikiEngine, mesh_iface, gossip_dir: GossipDirectory):
-    name = cfg["node_name"]
-    model = cfg["model"]
-    pages = wiki.page_count
-    status = "ready" if wiki.available else "waiting for ollama"
+def print_banner(node: Node, mesh_iface):
+    cfg, engine = node.cfg, node.engine
     protocol = getattr(mesh_iface, "protocol_name", cfg.get("mesh_protocol", "meshtastic"))
-
     if protocol == "Simulator":
-        radio_str = "simulator"
+        radio = "simulator"
     elif mesh_iface.connected:
-        conn = cfg.get("radio_connection", "")
-        port = cfg.get("radio_port", "")
-        radio_str = f"+ {protocol} · {conn}:{port}"
+        radio = f"{protocol} on {cfg.get('radio_port', '')}"
     else:
-        radio_str = f"- {protocol} (reconnecting)"
+        radio = f"{protocol}, not connected (will keep trying)"
+    chat = f"{engine.model} ({engine.name})" if engine.available else f"off. {engine.problem}"
+    search = "words and meaning" if node.embedder.available else f"words. {node.embedder.problem}"
+    tree = node.library.tree
 
-    lines = [
-        f"  ·· DEL-FI ··  v{VERSION}",
-        f"  node: {name}",
-        f"  model: {model} · {pages} wiki pages · {status}",
-        f"  radio: {radio_str}",
-    ]
-
-    peer_names = [p["node_name"] for p in gossip_dir.list_peers()]
-    if peer_names:
-        lines.append(f"  peers: {' · '.join(peer_names)}")
-
-    w = max(len(line) for line in lines) + 2
+    lines = [f"·· DEL-FI ··  v{VERSION}", f"node:    {cfg['node_name']} on {node.board}",
+             f"library: {len(tree.root.children)} topics, {len(tree.pages)} pages",
+             *textwrap.wrap(f"chat:    {chat}", 72, subsequent_indent=" " * 9),
+             *textwrap.wrap(f"search:  {search}", 72, subsequent_indent=" " * 9),
+             f"radio:   {radio}"]
+    lines += [f"skipped: {r.name}: {r.error}" for r in tree.reports if r.error]
+    w = max(map(len, lines)) + 4
     print(f"\u2554{'═' * w}\u2557")
     for line in lines:
-        print(f"\u2551{line:<{w}}\u2551")
-    print(f"\u255a{'═' * w}\u255d")
+        print(f"\u2551  {line:<{w - 2}}\u2551")
+    print(f"\u255a{'═' * w}\u255d", flush=True)
 
 
-# ─────────────────────────── Background threads ───────────────────────────
+# ─────────────────────────── Other modes ──────────────────────────────────
 
 
-def ollama_health_check(wiki: WikiEngine, stop: threading.Event):
-    """Load the model at startup, and again whenever Ollama comes back, so
-    questions don't wait for it to load."""
-    if wiki.available:
-        wiki.warm_up()
-    while not stop.wait(30):
-        if not wiki.available and wiki.check_ollama():
-            wiki.warm_up()
+def run_check(cfg: dict) -> int:
+    """--check: the menus as visitors see them, and what could not be read."""
+    library = Library(cfg)
+    library.refresh()
+    tree = library.tree
 
+    def show(item, depth):
+        for i, child in enumerate(item.children, 1):
+            size = f"  ({byte_len(child.text)} bytes)" if child.text else ""
+            print(f"{'   ' * depth}{i} {child.label}{size}{'  <- needs a name' if child.draft else ''}")
+            show(child, depth + 1)
 
-def maintenance_worker(router: Router, stop: threading.Event):
-    """Once a minute: flush the response cache to disk (batched to reduce
-    SD card wear) and drop expired conversation memory."""
-    while not stop.wait(60):
-        try:
-            router.flush_cache()
-            if router.memory:
-                router.memory.cleanup()
-        except Exception:
-            log.exception("maintenance error")
-
-
-# ─────────────────────────── Non-daemon modes ─────────────────────────────
-
-
-def run_build_wiki(cfg: dict):
-    """--build-wiki: compile knowledge/ → wiki/ then exit."""
-    wiki = WikiEngine(cfg)
-    if not wiki.available:
-        print("ERROR: Ollama is not available. Start Ollama and try again.")
-        sys.exit(1)
-    builder = cfg.get("wiki_builder_model") or cfg["model"]
-    if not wiki.has_model(builder):
-        print(f"ERROR: model {builder!r} is not pulled. Run: ollama pull {builder}")
-        sys.exit(1)
-    print(f"Building wiki from {cfg['knowledge_folder']} ...")
-    count = wiki.build()
-    if count:
-        print(f"Done. Built {count} wiki page(s) in {cfg['wiki_folder']}")
-    else:
-        print("No new or changed source files found.")
-    sys.exit(0)
-
-
-def run_lint_wiki(cfg: dict):
-    """--lint-wiki: check wiki health then exit."""
-    wiki = WikiEngine(cfg)
-    issues = wiki.lint()
-    if not issues:
-        print("Wiki is clean.")
-    else:
-        print(f"Found {len(issues)} issue(s):")
-        for issue in issues:
-            print(f"  * {issue}")
-    sys.exit(0 if not issues else 1)
+    show(tree.root, 0)
+    print(f"\nPages: {len(tree.pages)}, topics: {len(tree.root.children)}, from {cfg['knowledge_folder']}")
+    problems = [r for r in tree.reports if r.error or r.note]
+    for r in problems:
+        print(f"  {'✗' if r.error else '·'} {r.name}: {r.error or r.note}")
+    if not tree.pages:
+        print("Nothing to read yet. Put .md or .pdf files in that folder.")
+    return 1 if any(r.error for r in problems) or not tree.pages else 0
 
 
 # ─────────────────────────── Daemon ───────────────────────────────────────
 
 
 def run_daemon(cfg: dict, simulator: bool):
-    # Ensure runtime directories exist
-    for d in (
-        cfg["knowledge_folder"],
-        cfg["_cache_dir"],
-        cfg["_gossip_dir"],
-        cfg["wiki_folder"],
-    ):
-        os.makedirs(d, exist_ok=True)
+    node = build_node(cfg)
+    router = node.router
+    if not node.library.tree.pages:
+        log.warning(f"no documents yet: put .md or .pdf files in {cfg['knowledge_folder']}")
 
-    # WikiEngine (replaces RAGEngine)
-    wiki = WikiEngine(cfg)
-
-    if not wiki.available:
-        log.warning("ollama not available at startup — commands work, queries wait")
-
-    # Optional: rebuild wiki at startup
-    if cfg.get("wiki_rebuild_on_start") and wiki.available:
-        log.info("wiki_rebuild_on_start is set — rebuilding...")
-        count = wiki.build()
-        log.info(f"wiki rebuild: {count} page(s) written")
-
-    if not wiki.wiki_available:
-        log.warning(
-            "wiki/ is empty — run 'python main.py --build-wiki' to compile knowledge"
-        )
-
-    # FactStore
-    fact_store = FactStore(cfg)
-
-    # PeerCache + GossipDirectory
-    peer_cache = PeerCache(cfg)
-    gossip_dir = GossipDirectory(cfg)
-
-    # Router
-    router = Router(cfg, wiki, peer_cache, gossip_dir, fact_store=fact_store)
-
-    # Mesh adapter + dispatcher
     inbox: queue.Queue = queue.Queue()
     mesh_iface = create_interface(cfg, simulator, inbox)
     dispatcher = Dispatcher(cfg, router, mesh_iface.send_dm)
+    stop_event = threading.Event()
 
     if simulator:
-        print_banner(cfg, wiki, mesh_iface, gossip_dir)
+        print_banner(node, mesh_iface)
         mesh_iface.connect()  # starts the stdin chat prompt
     else:
         if not mesh_iface.connect():
-            log.warning("radio not connected — will keep retrying")
+            log.warning("radio not connected, will keep retrying")
         # Supervisor: reconnects whenever the link drops, for the daemon's life.
         threading.Thread(
             target=mesh_iface.reconnect_loop, name="radio-supervisor", daemon=True
         ).start()
-        print_banner(cfg, wiki, mesh_iface, gossip_dir)
+        print_banner(node, mesh_iface)
 
-    # Stop event for all background threads
-    stop_event = threading.Event()
-
-    # Background: wiki watcher (re-builds on knowledge/ changes)
-    wiki_watch_interval = cfg.get("wiki_watch_interval_seconds", 60)
-    wiki.watch(wiki_watch_interval, stop_event)
-
-    # Background: Ollama health check
+    node.library.watch(cfg["library_check_seconds"], stop_event)
+    node.facts.watch(stop_event)
     threading.Thread(
-        target=ollama_health_check, args=(wiki, stop_event), daemon=True
+        target=background, args=(node, lambda: dispatcher.busy, stop_event), name="background", daemon=True
     ).start()
 
-    # Background: cache flush + memory cleanup
-    threading.Thread(
-        target=maintenance_worker, args=(router, stop_event), daemon=True
-    ).start()
-
-    # Background: sensor feed watcher
-    fact_store.watch(stop_event)
-
-    # Background: gossip announcements (opt-in: mesh_knowledge.gossip.enabled)
-    if gossip_dir.enabled:
+    # Gossip announcements (opt-in: mesh_knowledge.gossip.enabled)
+    gossip = node.gossip
+    if gossip.enabled:
         threading.Thread(
-            target=gossip_dir.announce_loop,
+            target=gossip.announce_loop,
             args=(mesh_iface.send_broadcast, stop_event),
             name="gossip-announcer",
             daemon=True,
         ).start()
-        log.info(
-            f"gossip on: announcing every {int(gossip_dir.announce_interval)}s "
-            f"on channel {gossip_dir.channel}"
-        )
+        log.info(f"gossip on: announcing every {int(gossip.announce_interval)}s on channel {gossip.channel}")
 
     # Signal handling: stop the loops; cleanup runs below, on the main thread.
     def shutdown(sig, frame):
@@ -275,8 +183,6 @@ def run_daemon(cfg: dict, simulator: bool):
     dispatcher.start()
     log.info("listening...")
     dispatcher.run(inbox)  # returns after shutdown()
-
-    router.flush_cache()
     mesh_iface.close()
 
 
@@ -285,7 +191,7 @@ def run_daemon(cfg: dict, simulator: bool):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Del-Fi — offline AI oracle for LoRa mesh networks"
+        description="Del-Fi — a library you can text, for LoRa mesh networks"
     )
     parser.add_argument(
         "--config", "-c",
@@ -297,32 +203,27 @@ def main():
         help="Run in simulator mode (stdin/stdout, no radio required)",
     )
     parser.add_argument(
-        "--build-wiki",
+        "--check",
         action="store_true",
-        help="Compile knowledge/ into wiki/ pages and exit",
-    )
-    parser.add_argument(
-        "--lint-wiki",
-        action="store_true",
-        help="Check wiki health and exit",
+        help="Show the menus made from your documents, and any problems, then exit",
     )
     parser.add_argument(
         "--bench",
         nargs="?",
         const="",
-        metavar="QUESTIONS_FILE",
-        help="Time answers to the questions in a file (one per line; default: "
-             "one per wiki topic) and exit",
+        metavar="SCRIPT",
+        help="Play scripted visits against the models on this machine and time the "
+             "replies, then exit (default: a question about a few of your pages)",
     )
     parser.add_argument(
         "--model",
         metavar="NAME",
-        help="Use this Ollama model instead of the one in config.yaml",
+        help="Use this chat model instead of the one in config.yaml ('none' for no chat)",
     )
     parser.add_argument(
         "--gui",
         action="store_true",
-        help="Open the web-based configuration and management GUI",
+        help="Preview and arrange your documents in a browser",
     )
     parser.add_argument(
         "--gui-port",
@@ -340,6 +241,10 @@ def main():
 
     cfg = load_config(args.config, {"model": args.model} if args.model else None)
 
+    if args.check:
+        setup_logging("error")
+        sys.exit(run_check(cfg))
+
     if args.bench is not None:
         # The bench prints its own report; only warnings go to the log.
         setup_logging(cfg["log_level"])
@@ -351,12 +256,6 @@ def main():
     setup_logging(cfg["log_level"], default_log_file(cfg, args.simulator),
                   simulator=args.simulator)
     log.info(f"del-fi v{VERSION} starting")
-
-    if args.build_wiki:
-        run_build_wiki(cfg)
-
-    if args.lint_wiki:
-        run_lint_wiki(cfg)
 
     if args.gui:
         from del_fi.gui import launch

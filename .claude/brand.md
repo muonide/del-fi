@@ -1,6 +1,5 @@
 # Del-Fi — Brand Guidelines
 
-<!-- Parent: .claude/claude.md -->
 <!-- Reference: docs/index.html (authoritative CSS variables) -->
 
 ---
@@ -69,31 +68,30 @@ formatting.
 
 **Never:** `DELFI`, `delfi` (in prose), `DelFI`, `del_fi` (in prose/docs), `DelFi`.
 
-**Tagline:** "community AI oracle over LoRa mesh radio"
+**Tagline:** "a small library you can text"
 
 ---
 
 ## 3. Response Tone
 
-The oracle's voice depends on the `oracle_type` configuration, but several
-principles apply universally to all radio responses:
+The node's voice comes from `personality` in its config. Some principles
+apply to everything it sends:
 
 ### 3.1 Universal radio response principles
 
 - **Terse.** Aim for 1–3 sentences. Every word costs airtime.
 - **Factual.** Cite sources: camera numbers, station names, dates, readings.
-- **No hedging.** Do not say "It is possible that...", "There might be...",
-  "I think...". If you don't know, say: "No data." Full stop.
+- **Warm and brief.** Friendly, no small speeches. If the pages don't say, say
+  so in one sentence and point to the menu.
 - **No em-dashes in radio output.** Em-dashes (`—`) consume extra bytes on some
   encodings and render poorly on small displays. Use commas or periods instead.
-- **No markdown in radio output.** The formatter strips it, but the LLM prompt
-  should explicitly say: "No markdown."
+- **No markdown in radio output.** The library and `clean_answer` strip it.
 - **Numbers and units.** Always include units with sensor readings.
   `-3°C` not `-3 degrees`. `14km/h` not `14 km/h`.
 
-### 3.2 Tone by oracle type
+### 3.2 Tone by kind of node
 
-| Oracle type | Voice |
+| Kind | Voice |
 |-------------|-------|
 | `observatory` | Field naturalist. Scientific precision. Cite instruments and dates. Dry, not clinical. |
 | `community-hub` | Friendly neighbor. Present tense. Direct. Community-first. |
@@ -124,7 +122,7 @@ ALL-CAPS-HYPHENATED
 
 Node names appear in:
 - Gossip announcements on the mesh
-- Response suffixes (if `append_node_suffix: true`)
+- The top menu and the greeting
 - `!status`, `!ping` command responses
 - `[via NODE-NAME]` peer attribution labels
 
@@ -132,8 +130,8 @@ Node names appear in:
 
 ## 5. Oracle Persona Types
 
-Canonical types from `examples/GUIDE.md`. Used in `oracle_type` config key
-and referenced in system prompts.
+Kinds of node people build, from `examples/GUIDE.md`. They are ideas for
+`personality` and for what to load, not a setting.
 
 ### 5.1 Observatory
 
@@ -242,11 +240,11 @@ Design principles for `docs/index.html`:
 
 `README.md` covers:
 1. What Del-Fi is (2–3 sentences)
-2. Quick-start (3 commands: clone, pip install, run with simulator)
+2. Quick-start (one command)
 3. Hardware and software prerequisites
-4. Oracle types (link to `examples/GUIDE.md`)
+4. Loading documents (link to `examples/GUIDE.md`)
 5. Configuration reference (link to `config.example.yaml` and `.claude/spec-config.md`)
-6. Building the wiki (`--build-wiki`)
+6. Speed, and what suits which board
 7. Contributing (link to `.github/CONTRIBUTING.md`)
 8. License
 

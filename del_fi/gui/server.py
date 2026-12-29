@@ -1,22 +1,21 @@
-"""Del-Fi GUI — Flask web server for oracle configuration and management.
+"""The owner's page: load documents, see what visitors will see, fix it.
 
-Provides a browser-based control panel for configuring, testing, and
-managing a Del-Fi oracle deployment.
-
-Launch via:
     python main.py --gui [--config PATH] [--gui-port 5174]
 
 Security: the server binds to 127.0.0.1 only. Every request must carry a
-loopback Host header (defeats DNS rebinding), and state-changing requests
-must be JSON from a same-origin page (defeats cross-site requests from
-other tabs in the operator's browser).
+loopback Host header (defeats DNS rebinding), and anything that changes
+state must be JSON or a raw upload from a same-origin page. Neither can be
+sent across origins without a CORS preflight, which this server never
+approves (defeats cross-site requests from other tabs).
+
+On a board without a screen, forward the port:
+    ssh -L 5174:localhost:5174 pi@raspberrypi.local
 """
 
 import json
 import logging
 import os
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -28,16 +27,20 @@ import yaml
 
 from del_fi import __version__
 from del_fi.config import ConfigError, read_config
+from del_fi.core.formatter import byte_len
 from del_fi.core.fsutil import write_atomic
+from del_fi.core.screens import menu_screen, page_parts
+from del_fi.library.library import EXTENSIONS, LABEL_CHARS
+from del_fi.llm.http import LLMError
+from del_fi.mesh import airtime
+from del_fi.node import background, build_node
 
 log = logging.getLogger("del_fi.gui")
 
-# Project root is three levels up: del_fi/gui/server.py → del_fi/gui → del_fi → project root
-_PROJECT_ROOT = Path(__file__).parent.parent.parent
-
 _LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
 _MAX_SIM_TEXT = 500
-_MAX_BUILD_OUTPUT = 20000
+_MAX_UPLOAD = 200_000_000
+_UPLOAD_TYPE = "application/octet-stream"
 
 
 def allowed_hosts(port: int) -> set[str]:
@@ -46,11 +49,9 @@ def allowed_hosts(port: int) -> set[str]:
 
 
 def simulator_config(cfg: dict) -> dict:
-    """Config for the GUI's chat simulator: same knowledge, sandboxed state.
-
-    Answers come from the real wiki, but the simulator's response cache,
-    board, memory and seen-senders live under cache/gui-simulator/, so
-    testing from the GUI never leaks into what radio users receive.
+    """Config for the page's own node: the same documents and models, but its
+    board and list of visitors live under cache/gui-simulator/, so trying
+    things out never leaks into what radio users receive.
     """
     sim = dict(cfg)
     sim_dir = os.path.join(cfg["_cache_dir"], "gui-simulator")
@@ -60,7 +61,6 @@ def simulator_config(cfg: dict) -> dict:
     sim["fact_feed_file"] = cfg.get("fact_feed_file") or os.path.join(
         cfg["_cache_dir"], "sensor_feed.json"
     )
-    sim["wiki_watch_enabled"] = False
     return sim
 
 
@@ -85,12 +85,24 @@ def create_app(cfg: dict, config_path: str, port: int = 5174):
         "cfg": cfg,
         "config_path": str(config_path),
         "start_time": time.time(),
-        "_router": None,
-        "_router_lock": threading.Lock(),
-        "_router_stale": False,
+        "node": None,
+        "stop": threading.Event(),
+        "lock": threading.Lock(),
     }
-    _build: dict = {"proc": None, "output": "", "started": 0.0, "returncode": None}
-    _build_lock = threading.Lock()
+
+    asking = threading.Event()      # a question is being answered: background work waits
+
+    def _node():
+        """The page's own node, rebuilt after the settings change."""
+        with _state["lock"]:
+            if _state["node"] is None:
+                node = build_node(simulator_config(_state["cfg"]))
+                node.facts._poll_feed_file()
+                _state["node"], stop = node, _state["stop"]
+                threading.Thread(target=background, args=(node, asking.is_set, stop), daemon=True).start()
+            node = _state["node"]
+        node.library.refresh()
+        return node
 
     # ── Request guard ─────────────────────────────────────────────────────
 
@@ -103,63 +115,9 @@ def create_app(cfg: dict, config_path: str, port: int = 5174):
         origin = request.headers.get("Origin")
         if origin and urlparse(origin).netloc not in hosts:
             abort(403)
-        if not request.is_json:
-            # A JSON body forces a CORS preflight from any other origin,
-            # which this server never approves.
-            abort(415)
+        if not request.is_json and request.mimetype != _UPLOAD_TYPE:
+            abort(415)  # a type that would skip the CORS preflight
         return None
-
-    # ── Lazy Router for Simulator ──────────────────────────────────────────
-
-    def _get_router():
-        with _state["_router_lock"]:
-            if _state["_router"] is None or _state["_router_stale"]:
-                from del_fi.core.facts import FactStore
-                from del_fi.core.knowledge import WikiEngine
-                from del_fi.core.peers import GossipDirectory, PeerCache
-                from del_fi.core.router import Router
-                c = simulator_config(_state["cfg"])
-                for d in (c["_cache_dir"], c["_gossip_dir"], c["wiki_folder"]):
-                    os.makedirs(d, exist_ok=True)
-                facts = FactStore(c)
-                facts._poll_feed_file()
-                _state["_router"] = Router(
-                    c, WikiEngine(c), PeerCache(c), GossipDirectory(c), fact_store=facts,
-                )
-                _state["_router_stale"] = False
-        return _state["_router"]
-
-    # ── Helper: run main.py subcommand ────────────────────────────────────
-
-    def _main_cmd(*args) -> list[str]:
-        return [sys.executable, str(_PROJECT_ROOT / "main.py"), *args,
-                "--config", _state["config_path"]]
-
-    def _run_main(*args, timeout: int = 30) -> dict:
-        try:
-            r = subprocess.run(
-                _main_cmd(*args),
-                capture_output=True, text=True, timeout=timeout,
-                cwd=str(_PROJECT_ROOT),
-            )
-            return {
-                "ok": r.returncode == 0,
-                "stdout": r.stdout,
-                "stderr": r.stderr,
-                "returncode": r.returncode,
-            }
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "timed out"}
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
-
-    def _collect_build_output(proc: subprocess.Popen):
-        for line in proc.stdout:
-            with _build_lock:
-                _build["output"] = (_build["output"] + line)[-_MAX_BUILD_OUTPUT:]
-        proc.wait()
-        with _build_lock:
-            _build["returncode"] = proc.returncode
 
     # ── Routes ────────────────────────────────────────────────────────────
 
@@ -169,48 +127,155 @@ def create_app(cfg: dict, config_path: str, port: int = 5174):
 
     @app.route("/api/status")
     def api_status():
-        c = _state["cfg"]
-        ollama_ok = False
-        ollama_models: list = []
-        try:
-            from ollama import Client
-            cl = Client(host=c["ollama_host"], timeout=5)
-            resp = cl.list()
-            ollama_ok = True
-            ollama_models = [m.model for m in (resp.models or [])]
-        except Exception:
-            pass
-
-        wiki_dir = Path(c["wiki_folder"])
-        wiki_pages = sorted(
-            f.stem for f in wiki_dir.glob("*.md")
-            if f.name not in ("index.md", "log.md")
-        ) if wiki_dir.exists() else []
-
-        knowledge_dir = Path(c.get("knowledge_folder", "./knowledge"))
-        knowledge_files = sorted(
-            f.name for f in knowledge_dir.iterdir()
-            if f.is_file() and f.suffix in (".md", ".txt")
-        ) if knowledge_dir.exists() else []
-
+        node = _node()
+        engine, embedder = node.engine, node.embedder
+        engine.check()
+        if embedder.model:
+            embedder.check()
         return jsonify({
-            "node_name": c.get("node_name", "UNNAMED"),
-            "model": c.get("model", ""),
-            "wiki_builder_model": c.get("wiki_builder_model") or "",
-            "oracle_type": c.get("oracle_type", ""),
-            "ollama_host": c.get("ollama_host", ""),
-            "ollama_ok": ollama_ok,
-            "ollama_models": ollama_models,
-            "wiki_pages": wiki_pages,
-            "wiki_page_count": len(wiki_pages),
-            "knowledge_files": knowledge_files,
-            "knowledge_file_count": len(knowledge_files),
-            "wiki_folder": str(wiki_dir),
-            "knowledge_folder": str(knowledge_dir),
-            "uptime_s": int(time.time() - _state["start_time"]),
-            "version": __version__,
-            "config_path": _state["config_path"],
+            "node_name": node.cfg["node_name"], "version": __version__,
+            "board": str(node.board), "limit": node.cfg["max_response_bytes"],
+            "chat": engine.model if engine.available else "", "engine": engine.name,
+            "chat_problem": engine.problem,
+            "search": embedder.model if embedder.available else "", "search_problem": embedder.problem,
+            "pages": len(node.library.tree.pages),
+            "knowledge_folder": str(node.library.folder), "config_path": _state["config_path"],
+            "board_enabled": bool(node.cfg.get("board_enabled")),
         })
+
+    # ── Library ───────────────────────────────────────────────────────────
+
+    def _entry(item) -> dict:
+        return {
+            "id": item.id, "label": item.label, "title": item.title, "source": item.source,
+            "draft": item.draft, "hidden": item.hidden, "bytes": byte_len(item.text),
+            "children": [_entry(c) for c in item.children],
+        }
+
+    @app.route("/api/library")
+    def api_library():
+        library = _node().library
+        tree = library.tree
+        folders = sorted({"", *(os.path.dirname(r.name) for r in tree.reports)})
+        return jsonify({"ok": True, "tree": _entry(tree.everything), "folders": folders,
+                        "files": [r.__dict__ for r in tree.reports], "label_chars": LABEL_CHARS})
+
+    @app.route("/api/screens")
+    def api_screens():
+        """The messages a visitor gets for one entry, in order."""
+        node = _node()
+        limit = node.cfg["max_response_bytes"]
+        item = next((n for n in node.library.tree.everything.walk()
+                     if n.id == request.args.get("id", "")), None)
+        if item is None:
+            return jsonify({"ok": False, "error": "That page is gone."}), 404
+        seen = node.library.tree.get(item.id) or item
+        if seen.children:
+            texts, start = [], 0
+            while True:
+                text, start = menu_screen(seen, start, limit)
+                texts.append(text)
+                if not start:
+                    break
+        else:
+            texts = page_parts(seen, limit)
+        return jsonify({"ok": True, "limit": limit, "screens": [
+            {"text": t, "bytes": byte_len(t), "seconds": round(airtime.seconds(byte_len(t)), 1)} for t in texts]})
+
+    @app.route("/api/page", methods=["POST"])
+    def api_page():
+        body = request.get_json(silent=True) or {}
+        library = _node().library
+        ident = str(body.get("id", ""))
+        if ident not in {n.id for n in library.tree.everything.walk()}:
+            return jsonify({"ok": False, "error": "That page is gone."}), 404
+        label, hide = body.get("label"), body.get("hide")
+        ok = library.change_page(ident, label=str(label) if label is not None else None,
+                                 hide=bool(hide) if hide is not None else None)
+        return jsonify({"ok": ok})
+
+    @app.route("/api/order", methods=["POST"])
+    def api_order():
+        body = request.get_json(silent=True) or {}
+        ids = body.get("ids")
+        if not isinstance(ids, list):
+            return jsonify({"ok": False, "error": "ids must be a list"}), 400
+        return jsonify({"ok": _node().library.reorder(str(body.get("menu", "")), [str(i) for i in ids])})
+
+    @app.route("/api/suggest", methods=["POST"])
+    def api_suggest():
+        """Ask the model for a menu name. Only a suggestion: nothing is saved."""
+        node = _node()
+        ident = str((request.get_json(silent=True) or {}).get("id", ""))
+        item = next((n for n in node.library.tree.everything.walk() if n.id == ident), None)
+        if item is None:
+            return jsonify({"ok": False, "error": "That page is gone."}), 404
+        text = item.text or "\n".join(f"{c.title}: {c.text[:150]}" for c in item.children[:10])
+        try:
+            reply = node.engine.chat([{"role": "user", "content": (
+                "Write a menu label for this page. It must say what the page is about, using the page's own "
+                f"words. 2 to 4 words, at most {LABEL_CHARS - 4} characters, no punctuation. "
+                "Reply with the label only.\n\n" + text[:1500])}], 20)
+        except LLMError as e:
+            return jsonify({"ok": False, "error": f"The model can't suggest a name now: {e}"}), 503
+        label = " ".join(reply.text.replace('"', "").split()).strip(" .")
+        return jsonify({"ok": True, "label": label[:LABEL_CHARS]})
+
+    @app.route("/api/text")
+    def api_text():
+        """The text a PDF is read as."""
+        name = request.args.get("name", "")
+        try:
+            return jsonify({"ok": True, "text": _node().library.pdf_text(name)})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e) or "Can't read that file."}), 404
+
+    @app.route("/api/text", methods=["POST"])
+    def api_text_save():
+        """Save the owner's version of a PDF's text beside it, or drop it."""
+        body = request.get_json(silent=True) or {}
+        name, text = str(body.get("name", "")), body.get("text")
+        if not name.lower().endswith(".pdf"):
+            return jsonify({"ok": False, "error": "Only the text of a PDF is edited here."}), 400
+        try:
+            ok = _node().library.save_pdf_text(name, None if text is None else str(text))
+        except OSError as e:
+            return jsonify({"ok": False, "error": f"Can't save: {e}"}), 400
+        return jsonify({"ok": ok})
+
+    @app.route("/api/upload", methods=["POST"])
+    def api_upload():
+        """Add a document. An existing file is never replaced."""
+        library = _node().library
+        name = Path(request.args.get("name", "").replace("\\", "/")).name.strip()
+        folder = request.args.get("folder", "").strip().strip("/")
+        if not name or name.startswith((".", "_", "~")) or not name.lower().endswith(EXTENSIONS):
+            return jsonify({"ok": False, "error": "Only .pdf, .md and .txt files can be loaded."}), 400
+        if any(p.startswith((".", "_")) or not p for p in folder.split("/")) and folder:
+            return jsonify({"ok": False, "error": "That topic name can't be used."}), 400
+        target = (library.folder / folder / name).resolve()
+        if not target.is_relative_to(library.folder.resolve()):
+            return jsonify({"ok": False, "error": "That topic name can't be used."}), 400
+        if (request.content_length or 0) > _MAX_UPLOAD:
+            return jsonify({"ok": False, "error": "That file is too big."}), 413
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f".{target.name}.part")
+        try:
+            with open(partial, "wb") as f:
+                shutil.copyfileobj(request.stream, f)
+            os.link(partial, target)      # fails if the name is taken
+        except FileExistsError:
+            return jsonify({"ok": False, "error": f"{name} is already there."}), 409
+        except OSError as e:
+            return jsonify({"ok": False, "error": f"Can't save: {e}"}), 500
+        finally:
+            partial.unlink(missing_ok=True)
+        library.refresh()
+        report = next((r for r in library.tree.reports if r.name == target.relative_to(
+            library.folder.resolve()).as_posix()), None)
+        return jsonify({"ok": True, "file": report.__dict__ if report else None})
+
+    # ── Settings ──────────────────────────────────────────────────────────
 
     @app.route("/api/config", methods=["GET"])
     def api_config_get():
@@ -241,8 +306,6 @@ def create_app(cfg: dict, config_path: str, port: int = 5174):
         posted = {str(k): v for k, v in posted.items() if not str(k).startswith("_")}
         if not str(posted.get("node_name", "")).strip():
             return jsonify({"ok": False, "error": "node_name is required"}), 400
-        if not str(posted.get("model", "")).strip():
-            return jsonify({"ok": False, "error": "model is required"}), 400
 
         path = Path(_state["config_path"])
         current: dict = {}
@@ -280,113 +343,12 @@ def create_app(cfg: dict, config_path: str, port: int = 5174):
             return jsonify({"ok": False, "error": f"could not write {path}"}), 500
         new_cfg["_config_path"] = str(path.resolve())
         _state["cfg"] = new_cfg
-        _state["_router_stale"] = True
+        with _state["lock"]:
+            _state["stop"].set()
+            _state["stop"], _state["node"] = threading.Event(), None
         return jsonify({"ok": True, "backup": str(backup) if backup else None})
 
-    @app.route("/api/wiki/pages")
-    def api_wiki_pages():
-        import re
-        wiki_dir = Path(_state["cfg"]["wiki_folder"])
-        pages = []
-        if wiki_dir.exists():
-            for f in sorted(wiki_dir.glob("*.md")):
-                if f.name in ("index.md", "log.md"):
-                    continue
-                meta: dict = {
-                    "slug": f.stem,
-                    "title": f.stem.replace("-", " ").title(),
-                    "tags": "", "last_ingested": "", "size": 0,
-                }
-                try:
-                    text = f.read_text(encoding="utf-8")
-                    meta["size"] = len(text)
-                    m = re.search(r"^title:\s*(.+)$", text, re.MULTILINE)
-                    if m:
-                        meta["title"] = m.group(1).strip()
-                    m = re.search(r"^tags:\s*\[(.+)\]$", text, re.MULTILINE)
-                    if m:
-                        meta["tags"] = m.group(1).strip()
-                    m = re.search(r"^last_ingested:\s*(.+)$", text, re.MULTILINE)
-                    if m:
-                        meta["last_ingested"] = m.group(1).strip()
-                except Exception:
-                    pass
-                pages.append(meta)
-        return jsonify({"ok": True, "pages": pages})
-
-    @app.route("/api/wiki/page/<slug>")
-    def api_wiki_page(slug: str):
-        import re
-        slug = re.sub(r"[^a-zA-Z0-9_-]", "", slug)
-        page_path = Path(_state["cfg"]["wiki_folder"]) / f"{slug}.md"
-        if not page_path.exists():
-            return jsonify({"ok": False, "error": "page not found"}), 404
-        return jsonify({
-            "ok": True,
-            "content": page_path.read_text(encoding="utf-8"),
-            "slug": slug,
-        })
-
-    @app.route("/api/wiki/log")
-    def api_wiki_log():
-        p = Path(_state["cfg"]["wiki_folder"]) / "log.md"
-        content = p.read_text(encoding="utf-8") if p.exists() else ""
-        return jsonify({"ok": True, "content": content})
-
-    @app.route("/api/wiki/build", methods=["POST"])
-    def api_wiki_build():
-        """Start --build-wiki in the background; poll /api/wiki/build/status.
-
-        A build can take many minutes with a large model, far longer than a
-        request should stay open, and a timed-out request used to kill it.
-        """
-        with _build_lock:
-            if _build["proc"] is not None and _build["returncode"] is None:
-                return jsonify({"ok": True, "running": True, "already_running": True})
-            try:
-                proc = subprocess.Popen(
-                    _main_cmd("--build-wiki"),
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, cwd=str(_PROJECT_ROOT),
-                )
-            except Exception as e:
-                return jsonify({"ok": False, "error": str(e)}), 500
-            _build.update(proc=proc, output="", started=time.time(), returncode=None)
-        threading.Thread(target=_collect_build_output, args=(proc,), daemon=True).start()
-        return jsonify({"ok": True, "running": True})
-
-    @app.route("/api/wiki/build/status")
-    def api_wiki_build_status():
-        with _build_lock:
-            started = _build["proc"] is not None
-            running = started and _build["returncode"] is None
-            return jsonify({
-                "ok": True,
-                "started": started,
-                "running": running,
-                "returncode": _build["returncode"],
-                "output": _build["output"],
-                "elapsed_s": int(time.time() - _build["started"]) if started else 0,
-            })
-
-    @app.route("/api/wiki/lint", methods=["POST"])
-    def api_wiki_lint():
-        result = _run_main("--lint-wiki", timeout=60)
-        return jsonify(result)
-
-    @app.route("/api/knowledge/files")
-    def api_knowledge_files():
-        kd = Path(_state["cfg"].get("knowledge_folder", "./knowledge"))
-        files = []
-        if kd.exists():
-            for f in sorted(kd.iterdir()):
-                if f.is_file() and f.suffix in (".md", ".txt"):
-                    files.append({
-                        "name": f.name,
-                        "size": f.stat().st_size,
-                        "modified": int(f.stat().st_mtime),
-                    })
-        return jsonify({"ok": True, "files": files, "folder": str(kd)})
+    # ── Try it ────────────────────────────────────────────────────────────
 
     @app.route("/api/simulate", methods=["POST"])
     def api_simulate():
@@ -396,12 +358,21 @@ def create_app(cfg: dict, config_path: str, port: int = 5174):
         if not text:
             return jsonify({"ok": False, "error": "empty message"}), 400
         try:
-            router = _get_router()
-            messages = router.route_multi(sender, text)
-            return jsonify({"ok": True, "responses": messages or []})
+            router = _node().router
+            started = time.monotonic()
+            asking.set()
+            try:
+                replies = router.respond(sender, text)
+            finally:
+                asking.clear()
+            took = time.monotonic() - started
+            threading.Thread(target=router.prepare_next, daemon=True).start()
+            return jsonify({"ok": True, "responses": replies, "seconds": round(took, 1)})
         except Exception as e:
             log.exception("simulate error")
             return jsonify({"ok": False, "error": str(e)}), 500
+
+    # ── Board and log ─────────────────────────────────────────────────────
 
     @app.route("/api/board")
     def api_board():
@@ -426,7 +397,7 @@ def create_app(cfg: dict, config_path: str, port: int = 5174):
         body = request.get_json(silent=True) or {}
         sender = str(body.get("sender") or "!gui00000").strip()[:20] or "!gui00000"
         text = str(body.get("text", ""))
-        with _state["_router_lock"]:
+        with _state["lock"]:
             board = _state.get("_live_board")
             if board is None or _state.get("_live_board_cfg") is not c:
                 board = Board(c)

@@ -24,10 +24,10 @@ assignees: ''
 <!-- Del-Fi has hard constraints. Please confirm this feature respects them: -->
 
 - [ ] Does not require internet connectivity at runtime (offline-first)
-- [ ] Responses still pass through the formatter and respect the 230-byte LoRa limit
+- [ ] Every message still fits in 200 bytes
 - [ ] Does not cause the LLM to answer from training knowledge instead of local context
 
 ## Deployment context
 
-<!-- Optional: what oracle type are you running? (observatory, community hub, emergency, etc.) -->
+<!-- Optional: what kind of node are you running? (observatory, community hub, emergency, etc.) -->
 <!-- What hardware? Any relevant mesh topology details? -->

@@ -1,6 +1,4 @@
-meshtastic>=2.7.11
-ollama>=0.6.2
-chromadb>=1.5.9      # optional: semantic search
 pyyaml>=6.0.3
-flask>=3.1.3         # optional: the --gui control panel
-# pymupdf>=1.24.0  # PDF support — deferred, optional
+meshtastic>=2.7.11
+pymupdf>=1.24,<2     # reads PDFs; 2.x brings 200 MB of extras this doesn't need
+flask>=3.1.3         # the --gui page for loading and arranging documents
