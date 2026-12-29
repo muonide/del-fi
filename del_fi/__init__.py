@@ -1,3 +1,3 @@
-"""Del-Fi — offline AI oracle for LoRa mesh networks."""
+"""Del-Fi: a library you can text, for LoRa mesh networks."""
 
-__version__ = "0.3"
+__version__ = "0.4.0"

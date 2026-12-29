@@ -2,951 +2,380 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>DEL-FI GUI</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Del-Fi</title>
 <style>
-*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 :root {
-  --bg: #0c0c0c; --surface: #141414; --surface2: #1c1c1c;
-  --fg: #cccccc; --dim: #666; --border: #333;
-  --cyan: #54e4e4; --green: #54e454; --yellow: #e4e454;
-  --red: #e45454; --magenta: #e454e4;
-  --font: 'IBM Plex Mono', 'Courier New', monospace;
-  --hdr: 44px; --side: 152px;
+  --bg:#0b0e0c; --panel:#121714; --raise:#1a211d; --line:#2b352f; --fg:#d3ddd6; --dim:#8b9a90;
+  --green:#6fe08a; --amber:#f0c75e; --red:#ff8577; --focus:#8fd3ff;
+  --mono:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
 }
-html, body { height: 100%; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 13px; }
+* { box-sizing:border-box; margin:0; }
+body { background:var(--bg); color:var(--fg); font:14px/1.5 var(--mono); min-height:100vh; }
+button,input,select,textarea { font:inherit; color:inherit; }
+button { white-space:nowrap; background:var(--raise); border:1px solid var(--line); padding:6px 12px; cursor:pointer; }
+button:hover:not(:disabled) { border-color:var(--green); }
+button:disabled { opacity:.45; cursor:default; }
+button.main { background:var(--green); border-color:var(--green); color:#07130b; font-weight:600; }
+input,select,textarea { background:var(--bg); border:1px solid var(--line); padding:6px 9px; width:100%; }
+:focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
+h2 { font-size:15px; font-weight:600; }
+.dim { color:var(--dim); } .warn { color:var(--amber); } .bad { color:var(--red); } .good { color:var(--green); }
+[hidden] { display:none !important; }
 
-/* scanlines */
-body::after { content:''; position:fixed; inset:0; background:repeating-linear-gradient(transparent 0,transparent 2px,rgba(0,0,0,.06) 2px,rgba(0,0,0,.06) 4px); pointer-events:none; z-index:9999; }
+header { display:flex; flex-wrap:wrap; gap:4px 20px; align-items:baseline; padding:12px 18px; border-bottom:1px solid var(--line); }
+header h1 { font-size:18px; color:var(--green); }
+#facts { font-size:13px; }
+nav { display:flex; gap:2px; padding:0 12px; border-bottom:1px solid var(--line); overflow-x:auto; }
+nav button { background:none; border:0; border-bottom:2px solid transparent; padding:10px 12px; color:var(--dim); white-space:nowrap; }
+nav button[aria-selected=true] { color:var(--fg); border-color:var(--green); }
+main { padding:18px; max-width:1240px; }
 
-/* ── Header ── */
-header { position:fixed; top:0; left:0; right:0; height:var(--hdr); background:var(--surface); border-bottom:1px solid var(--border); display:flex; align-items:center; padding:0 14px; gap:12px; z-index:100; }
-.logo { color:var(--cyan); font-weight:600; letter-spacing:.1em; white-space:nowrap; }
-#hdr-node { color:var(--yellow); font-weight:600; flex:1; }
-#hdr-ollama { font-size:11px; color:var(--dim); }
-#hdr-ollama.ok { color:var(--green); }
-#hdr-ollama.err { color:var(--red); }
+.library { display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:22px; align-items:start; }
+@media (max-width:860px) { .library { grid-template-columns:minmax(0,1fr); } .side { position:static !important; } }
+.drop { border:1px dashed var(--line); padding:14px; margin-bottom:16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.drop.over { border-color:var(--green); background:var(--panel); }
+.drop input[type=text] { width:200px; }
+.files { list-style:none; padding:0; margin-bottom:16px; }
+.files li { padding:8px 0; border-top:1px solid var(--line); display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+.files .name { font-weight:600; overflow-wrap:anywhere; } .files .msg { flex-basis:100%; font-size:13px; }
 
-/* ── Layout ── */
-.layout { display:flex; margin-top:var(--hdr); height:calc(100vh - var(--hdr)); }
+ul.tree, ul.tree ul { list-style:none; padding:0; }
+ul.tree ul { margin-left:15px; border-left:1px solid var(--line); padding-left:7px; }
+.row { display:flex; gap:7px; align-items:baseline; width:100%; text-align:left; background:none; border:1px solid transparent; padding:3px 6px; }
+.row:hover { background:var(--panel); } .row[aria-current=true] { background:var(--raise); border-color:var(--line); }
+.row .no { color:var(--green); min-width:2ch; text-align:right; } .row .size { margin-left:auto; color:var(--dim); font-size:12px; white-space:nowrap; }
+.row.off { color:var(--dim); text-decoration:line-through; }
+.toggle { width:1.2ch; color:var(--dim); }
 
-/* ── Sidebar ── */
-nav.sidebar { width:var(--side); flex-shrink:0; background:var(--surface); border-right:1px solid var(--border); display:flex; flex-direction:column; padding:8px 0; gap:1px; overflow:hidden; }
-nav.sidebar button { width:100%; background:none; border:none; color:var(--dim); font-family:var(--font); font-size:12px; text-align:left; padding:7px 14px; cursor:pointer; white-space:nowrap; border-left:2px solid transparent; }
-nav.sidebar button:hover { color:var(--fg); background:var(--surface2); }
-nav.sidebar button.active { color:var(--cyan); border-left-color:var(--cyan); background:var(--surface2); }
-.sidebar-footer { margin-top:auto; padding:8px 14px 4px; color:var(--dim); font-size:11px; border-top:1px solid var(--border); }
+.side { position:sticky; top:14px; }
+.phone { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; max-height:56vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+.msg-in, .msg-out { padding:9px 12px; border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere; max-width:92%; }
+.msg-in { background:var(--raise); align-self:flex-start; border-bottom-left-radius:3px; }
+.msg-out { background:#1f3a29; align-self:flex-end; border-bottom-right-radius:3px; }
+.meta { font-size:12px; color:var(--dim); margin-top:-6px; }
+.edit { display:grid; gap:9px; margin-top:14px; }
+.bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
 
-/* ── Content ── */
-main.content { flex:1; overflow-y:auto; padding:16px; }
-.tab { display:none; }
-.tab.active { display:block; }
-
-/* ── Cards ── */
-.cards { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
-.card { background:var(--surface); border:1px solid var(--border); padding:12px 14px; }
-.card-title { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.08em; margin-bottom:8px; }
-.card-val { font-size:15px; color:var(--cyan); font-weight:600; margin-bottom:4px; }
-.card-sub { color:var(--dim); font-size:11px; line-height:1.6; }
-.card.ok .card-val { color:var(--green); }
-.card.err .card-val { color:var(--red); }
-
-/* ── Toolbar / actions ── */
-.toolbar { display:flex; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
-.toolbar-right { margin-left:auto; }
-.status-msg { font-size:11px; color:var(--dim); }
-.status-msg.ok { color:var(--green); }
-.status-msg.err { color:var(--red); }
-
-/* ── Buttons ── */
-button.btn { background:var(--surface); border:1px solid var(--border); color:var(--fg); font-family:var(--font); font-size:12px; padding:5px 12px; cursor:pointer; }
-button.btn:hover { border-color:var(--cyan); color:var(--cyan); }
-button.btn:disabled { opacity:.4; cursor:default; }
-button.btn.primary { border-color:var(--cyan); color:var(--cyan); }
-button.btn.danger { border-color:var(--red); color:var(--red); }
-button.btn.success { border-color:var(--green); color:var(--green); }
-button.btn.loading::after { content:' …'; color:var(--dim); }
-
-/* ── Output box ── */
-.output-box { background:var(--surface); border:1px solid var(--border); padding:10px 12px; font-size:11px; color:var(--dim); max-height:200px; overflow-y:auto; white-space:pre-wrap; word-break:break-all; margin-top:8px; display:none; }
-.output-box.visible { display:block; }
-.output-box.ok { border-color:var(--green); color:var(--fg); }
-.output-box.err { border-color:var(--red); color:var(--red); }
-
-/* ── Config form ── */
-.cfg-section { border:1px solid var(--border); margin-bottom:8px; }
-.cfg-section-hdr { background:var(--surface2); padding:7px 12px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; user-select:none; font-size:12px; color:var(--fg); }
-.cfg-section-hdr:hover { color:var(--cyan); }
-.cfg-section-hdr .arrow { color:var(--dim); transition:transform .15s; }
-.cfg-section-hdr.collapsed .arrow { transform:rotate(-90deg); }
-.cfg-fields { padding:10px 12px; display:grid; grid-template-columns:1fr 1fr; gap:8px 16px; }
-.cfg-field { display:flex; flex-direction:column; gap:3px; }
-.cfg-field.full { grid-column:1/-1; }
-.cfg-field label { color:var(--dim); font-size:11px; }
-.cfg-field label .req { color:var(--red); }
-input[type=text], input[type=number], select, textarea {
-  background:var(--surface); border:1px solid var(--border); color:var(--fg);
-  font-family:var(--font); font-size:12px; padding:4px 8px; width:100%;
-}
-input[type=text]:focus, input[type=number]:focus, select:focus, textarea:focus {
-  outline:none; border-color:var(--cyan);
-}
-textarea { resize:vertical; }
-input[type=checkbox] { width:14px; height:14px; cursor:pointer; accent-color:var(--cyan); }
-.cfg-bool { flex-direction:row; align-items:center; gap:6px; padding-top:14px; }
-.cfg-bool label { color:var(--fg); font-size:12px; }
-
-/* ── Wiki ── */
-.wiki-layout { display:flex; gap:12px; min-height:400px; }
-.wiki-pages { flex:0 0 260px; background:var(--surface); border:1px solid var(--border); overflow-y:auto; }
-.wiki-page-item { padding:8px 12px; border-bottom:1px solid var(--border); cursor:pointer; }
-.wiki-page-item:hover { background:var(--surface2); }
-.wiki-page-item.active { background:var(--surface2); border-left:2px solid var(--cyan); }
-.wiki-page-item .pg-title { color:var(--fg); font-size:12px; }
-.wiki-page-item .pg-meta { color:var(--dim); font-size:10px; margin-top:2px; }
-.wiki-viewer { flex:1; background:var(--surface); border:1px solid var(--border); padding:12px; overflow-y:auto; }
-.wiki-viewer pre { white-space:pre-wrap; word-break:break-word; font-size:12px; line-height:1.6; color:var(--fg); }
-.wiki-empty { color:var(--dim); font-size:12px; padding:20px; text-align:center; }
-.sources-list { margin-top:12px; }
-.source-item { display:flex; justify-content:space-between; padding:5px 12px; border-bottom:1px solid var(--border); font-size:11px; }
-.source-item .src-name { color:var(--fg); }
-.source-item .src-meta { color:var(--dim); }
-
-/* ── Simulator ── */
-.sim-layout { display:flex; flex-direction:column; height:520px; }
-.sim-chat { flex:1; overflow-y:auto; padding:8px; background:var(--surface); border:1px solid var(--border); margin-bottom:8px; display:flex; flex-direction:column; gap:6px; }
-.sim-msg { max-width:80%; padding:6px 10px; font-size:12px; line-height:1.5; word-break:break-word; }
-.sim-msg.sent { align-self:flex-end; background:var(--surface2); border:1px solid var(--cyan); color:var(--cyan); }
-.sim-msg.received { align-self:flex-start; background:var(--surface2); border:1px solid var(--border); color:var(--fg); }
-.sim-msg.received.err { border-color:var(--red); color:var(--red); }
-.sim-msg .sim-sender { font-size:10px; color:var(--dim); margin-bottom:2px; }
-.sim-input-row { display:flex; gap:8px; }
-.sim-input-row input { flex:1; }
-.sim-sender-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; font-size:12px; color:var(--dim); }
-.sim-sender-row input { width:140px; }
-
-/* ── Board ── */
-.post-item { padding:10px 12px; border-bottom:1px solid var(--border); background:var(--surface); }
-.post-item .post-text { color:var(--fg); font-size:12px; }
-.post-item .post-meta { color:var(--dim); font-size:10px; margin-top:4px; }
-.board-form { background:var(--surface); border:1px solid var(--border); padding:12px; margin-top:12px; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-.board-form input, .board-form textarea { grid-column:1/-1; }
-
-/* ── Logs ── */
-#logs-output { background:var(--surface); border:1px solid var(--border); padding:10px 12px; font-size:11px; color:var(--fg); max-height:580px; overflow-y:auto; white-space:pre; font-family:var(--font); }
-.log-line:nth-child(even) { color:var(--dim); }
-
-/* ── Toast ── */
-#toast { position:fixed; top:54px; right:14px; padding:7px 14px; background:var(--surface); border:1px solid var(--border); font-size:12px; z-index:200; display:none; }
-#toast.ok { border-color:var(--green); color:var(--green); }
-#toast.err { border-color:var(--red); color:var(--red); }
-#toast.warn { border-color:var(--yellow); color:var(--yellow); }
-
-/* ── Misc ── */
-.section-title { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.08em; margin-bottom:8px; margin-top:4px; }
-.empty-note { color:var(--dim); font-size:12px; padding:12px; text-align:center; }
-hr { border:none; border-top:1px solid var(--border); margin:12px 0; }
+.form { display:grid; gap:16px; max-width:680px; } .form label { display:grid; gap:4px; } .form small { color:var(--dim); }
+dialog { background:var(--panel); color:var(--fg); border:1px solid var(--line); width:min(900px,94vw); padding:18px; margin:auto; }
+dialog::backdrop { background:#000a; } dialog textarea { height:56vh; margin:12px 0; resize:vertical; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:13px; background:var(--panel); border:1px solid var(--line); padding:12px; max-height:70vh; overflow-y:auto; }
+#toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--raise); border:1px solid var(--green); padding:9px 16px; max-width:90vw; z-index:5; }
+#toast.bad { border-color:var(--red); }
 </style>
 </head>
 <body>
-
-<header>
-  <span class="logo">·· DEL-FI ··</span>
-  <span id="hdr-node">—</span>
-  <span id="hdr-model" style="color:var(--dim);font-size:11px;"></span>
-  <span id="hdr-ollama" class="err">ollama: —</span>
-  <span id="hdr-version" style="color:var(--dim);font-size:11px;"></span>
-</header>
-
-<div class="layout">
-  <nav class="sidebar">
-    <button class="active" onclick="showTab('dashboard')">[ Dashboard ]</button>
-    <button onclick="showTab('config')">[ Config ]</button>
-    <button onclick="showTab('wiki')">[ Wiki ]</button>
-    <button onclick="showTab('simulator')">[ Simulator ]</button>
-    <button onclick="showTab('board')">[ Board ]</button>
-    <button onclick="showTab('logs')">[ Logs ]</button>
-    <div class="sidebar-footer" id="sidebar-footer"></div>
-  </nav>
-
-  <main class="content">
-
-    <!-- ── Dashboard ── -->
-    <div id="tab-dashboard" class="tab active">
-      <div class="section-title">ORACLE STATUS</div>
-      <div class="cards" id="dash-cards">
-        <div class="card"><div class="card-title">Oracle</div><div class="card-val" id="dc-name">—</div><div class="card-sub" id="dc-type"></div></div>
-        <div class="card" id="dc-ollama-card"><div class="card-title">Ollama</div><div class="card-val" id="dc-ollama">—</div><div class="card-sub" id="dc-models"></div></div>
-        <div class="card"><div class="card-title">Wiki</div><div class="card-val" id="dc-pages">—</div><div class="card-sub" id="dc-sources"></div></div>
-        <div class="card"><div class="card-title">Config</div><div class="card-val" style="font-size:11px;color:var(--dim)" id="dc-config">—</div><div class="card-sub" id="dc-uptime"></div></div>
-      </div>
-      <div class="section-title">QUICK ACTIONS</div>
-      <div class="toolbar">
-        <button class="btn primary" onclick="dashBuildWiki(this)">Build Wiki</button>
-        <button class="btn" onclick="dashLintWiki(this)">Lint Wiki</button>
-        <button class="btn" onclick="showTab('simulator')">Open Simulator</button>
-        <button class="btn" onclick="loadDashboard()">Refresh</button>
-      </div>
-      <div id="dash-output" class="output-box"></div>
+<header><h1 id="node">Del-Fi</h1><div id="facts" class="dim">Loading…</div></header>
+<nav role="tablist">
+  <button role="tab" data-tab="library">Library</button>
+  <button role="tab" data-tab="try">Try it</button>
+  <button role="tab" data-tab="settings">Settings</button>
+  <button role="tab" data-tab="board">Board</button>
+  <button role="tab" data-tab="log">Log</button>
+</nav>
+<main>
+  <section id="library">
+    <div class="drop" id="drop">
+      <label for="topic">Add documents to topic</label>
+      <input type="text" id="topic" list="topics" placeholder="(top menu)"><datalist id="topics"></datalist>
+      <button class="main" id="choose">Choose PDF or Markdown files</button>
+      <span class="dim">or drop them here</span>
+      <input type="file" id="picker" multiple accept=".pdf,.md,.markdown,.txt" hidden>
     </div>
-
-    <!-- ── Config ── -->
-    <div id="tab-config" class="tab">
-      <div class="toolbar">
-        <button class="btn primary" onclick="saveConfig(this)">Save Config</button>
-        <button class="btn" onclick="loadConfig()">Reload</button>
-        <span id="cfg-status" class="status-msg"></span>
+    <ul class="files" id="problems"></ul>
+    <div class="library">
+      <div>
+        <div class="bar" style="margin-bottom:8px"><h2>Menus and pages</h2><span id="counts" class="dim"></span></div>
+        <ul class="tree" id="tree"></ul>
       </div>
-      <div id="config-form"></div>
-    </div>
-
-    <!-- ── Wiki ── -->
-    <div id="tab-wiki" class="tab">
-      <div class="toolbar">
-        <button class="btn primary" onclick="buildWiki(this)">Build Wiki</button>
-        <button class="btn" onclick="lintWiki(this)">Lint Wiki</button>
-        <button class="btn" onclick="loadWiki()">Refresh</button>
-        <span id="wiki-status" class="status-msg toolbar-right"></span>
-      </div>
-      <div id="wiki-build-output" class="output-box"></div>
-      <hr>
-      <div class="wiki-layout">
-        <div class="wiki-pages" id="wiki-page-list">
-          <div class="empty-note">loading…</div>
-        </div>
-        <div class="wiki-viewer" id="wiki-viewer">
-          <div class="wiki-empty">Select a page to view its content.</div>
-        </div>
-      </div>
-      <hr>
-      <div class="section-title">SOURCE FILES  <span id="wiki-src-folder" style="color:var(--dim);font-size:11px;font-weight:400;"></span></div>
-      <div id="wiki-sources"></div>
-    </div>
-
-    <!-- ── Simulator ── -->
-    <div id="tab-simulator" class="tab">
-      <div class="sim-sender-row">
-        <span>Sender ID:</span>
-        <input type="text" id="sim-sender" value="!gui00000" maxlength="20">
-        <button class="btn danger" onclick="clearSim()">Clear</button>
-        <span id="sim-status" class="status-msg" style="margin-left:auto;"></span>
-      </div>
-      <div class="sim-layout">
-        <div class="sim-chat" id="sim-chat">
-          <div class="empty-note" style="margin:auto;">Send a message to test the oracle. Commands like !help and !topics work too.</div>
-        </div>
-        <div class="sim-input-row">
-          <input type="text" id="sim-input" placeholder="Type a message or command…" onkeydown="if(event.key==='Enter')sendSim()">
-          <button class="btn primary" id="sim-send-btn" onclick="sendSim()">Send ▶</button>
+      <div class="side">
+        <h2 id="picked">What visitors see</h2>
+        <p class="dim" id="airtime" style="margin-bottom:9px"></p>
+        <div class="phone" id="screens"></div>
+        <div class="edit" id="edit" hidden>
+          <label for="label">Name in the menu</label>
+          <input type="text" id="label" maxlength="28">
+          <div class="bar">
+            <button class="main" id="rename">Save name</button>
+            <button id="suggest">Suggest a name</button>
+            <button id="hide">Hide</button>
+            <button id="up" aria-label="Move up">↑</button><button id="down" aria-label="Move down">↓</button>
+            <button id="fix">Fix the PDF's text</button>
+          </div>
+          <p class="dim" id="origin"></p>
         </div>
       </div>
     </div>
+  </section>
 
-    <!-- ── Board ── -->
-    <div id="tab-board" class="tab">
-      <div class="toolbar">
-        <button class="btn" onclick="loadBoard()">Refresh</button>
-        <span id="board-count" class="status-msg"></span>
-      </div>
-      <div id="board-posts"></div>
-      <div class="board-form">
-        <div class="section-title" style="grid-column:1/-1;margin:0 0 4px;">POST VIA SIMULATOR</div>
-        <div class="cfg-field">
-          <label>Sender ID</label>
-          <input type="text" id="bp-sender" value="!gui00000" maxlength="20">
-        </div>
-        <div class="cfg-field">
-          <label>Message (max 200 chars)</label>
-          <input type="text" id="bp-text" maxlength="200" placeholder="Your post text…">
-        </div>
-        <button class="btn primary" onclick="boardPost(this)">Post via Simulator</button>
-      </div>
-    </div>
+  <section id="try" hidden>
+    <p class="dim" style="margin-bottom:12px">Same menus, search and model as on the radio. Nothing here reaches your visitors.</p>
+    <div class="phone" id="chat" style="height:58vh;max-height:none;max-width:560px" aria-live="polite"></div>
+    <form id="say" class="bar" style="max-width:560px;margin-top:10px;flex-wrap:nowrap">
+      <input type="text" id="message" autocomplete="off" placeholder="hi, a number, or a question" aria-label="Message">
+      <button class="main">Send</button><button type="button" id="again">Start over</button>
+    </form>
+  </section>
 
-    <!-- ── Logs ── -->
-    <div id="tab-logs" class="tab">
-      <div class="toolbar">
-        <label style="color:var(--dim);font-size:11px;">Lines:</label>
-        <select id="log-lines" style="width:80px;" onchange="loadLogs()">
-          <option value="50">50</option>
-          <option value="100" selected>100</option>
-          <option value="200">200</option>
-          <option value="500">500</option>
-        </select>
-        <button class="btn" onclick="loadLogs()">Refresh</button>
-        <button class="btn" id="auto-log-btn" onclick="toggleAutoLogs()">Auto: Off</button>
-        <span id="log-file" class="status-msg toolbar-right"></span>
-      </div>
-      <div id="logs-output"></div>
-    </div>
+  <section id="settings" hidden>
+    <form id="config" class="form"></form>
+    <div class="bar" style="margin-top:18px"><button class="main" id="save">Save settings</button><span class="dim">Restart Del-Fi afterwards to use them on the radio.</span></div>
+  </section>
 
-  </main>
-</div>
+  <section id="board" hidden><ul class="files" id="posts"></ul></section>
+  <section id="log" hidden><p class="dim" id="logfile" style="margin-bottom:8px"></p><pre id="lines"></pre></section>
+</main>
 
-<div id="toast"></div>
+<dialog id="fixer">
+  <h2 id="fixname"></h2>
+  <p class="dim">This is the text Del-Fi read from the PDF. Lines starting with # are headings and become menu entries (## goes one level deeper). Your version is saved next to the PDF; the PDF itself isn't changed.</p>
+  <textarea id="fixtext" spellcheck="false" aria-label="Text of the PDF"></textarea>
+  <div class="bar"><button class="main" id="fixsave">Save</button><button id="fixundo">Go back to the PDF's own text</button><button id="fixclose">Close</button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
 
 <script>
-// ── State ──────────────────────────────────────────────────────────────────
-let gStatus = null;
-let gConfig = {};
-let gConfigDirty = false;
-let gLogsInterval = null;
-let gCurrentTab = 'dashboard';
+const $ = id => document.getElementById(id);
+let tree = null, current = null, limit = 200, closed = new Set(), visitor = '';
 
-// ── Config Schema ──────────────────────────────────────────────────────────
-const CFG_SCHEMA = [
-  { id:'identity', label:'Identity', fields:[
-    { key:'node_name',    label:'Node Name',        type:'text',   required:true, placeholder:'RIDGELINE' },
-    { key:'oracle_type',  label:'Oracle Type',      type:'select', options:['','observatory','community-hub','emergency','event','lore'] },
-    { key:'personality',  label:'Personality Prompt', type:'textarea', rows:4, full:true },
-    { key:'fallback_message', label:'Fallback Message', type:'text', full:true, placeholder:"I don't have docs on that. Try !topics to see what I know." },
-  ]},
-  { id:'model', label:'Model & Ollama', fields:[
-    { key:'model',               label:'Serving Model',       type:'text',   required:true, placeholder:'gemma4:e4b', def:'gemma4:e4b' },
-    { key:'wiki_builder_model',  label:'Wiki Builder Model',  type:'text',   placeholder:'gemma4:12b (optional)' },
-    { key:'ollama_host',         label:'Ollama Host',         type:'text',   def:'http://localhost:11434' },
-    { key:'ollama_timeout',      label:'Query Timeout (s)',   type:'number', def:120, min:5 },
-    { key:'wiki_build_timeout',  label:'Build Timeout (s)',   type:'number', def:600, min:60 },
-    { key:'num_ctx',             label:'Context Window',      type:'number', nullable:true, placeholder:'auto (per model)' },
-    { key:'num_predict',         label:'Max Output Tokens',   type:'number', def:300 },
-    { key:'embedding_model',     label:'Embedding Model',     type:'text',   def:'nomic-embed-text' },
-  ]},
-  { id:'radio', label:'Radio', fields:[
-    { key:'mesh_protocol',      label:'Protocol',          type:'select', options:['meshtastic','meshcore'] },
-    { key:'radio_connection',   label:'Connection',        type:'select', options:['serial','tcp','ble'] },
-    { key:'radio_port',         label:'Port / Host:Port',  type:'text',   placeholder:'/dev/ttyUSB0' },
-    { key:'rate_limit_seconds', label:'Rate Limit (s)',    type:'number', def:30, min:0 },
-    { key:'rate_limit_notice',  label:'Tell Rate-Limited Senders', type:'bool' },
-    { key:'query_queue_size',   label:'Max Queued Questions', type:'number', def:10, min:1 },
-    { key:'want_ack',           label:'Ask Radio to ACK DMs', type:'bool' },
-  ]},
-  { id:'wiki', label:'Wiki & Knowledge', fields:[
-    { key:'wiki_folder',               label:'Wiki Folder',            type:'text',   def:'./wiki' },
-    { key:'knowledge_folder',          label:'Knowledge Folder',       type:'text',   def:'./knowledge' },
-    { key:'wiki_rebuild_on_start',     label:'Rebuild Wiki on Startup',type:'bool' },
-    { key:'wiki_stale_after_days',     label:'Stale After (days)',     type:'number', def:30, min:1 },
-    { key:'wiki_watch_enabled',        label:'Watch knowledge/ for Changes', type:'bool' },
-    { key:'wiki_watch_interval_seconds',label:'Watch Interval (s)',    type:'number', def:60 },
-    { key:'wiki_patch_model',          label:'Watcher Rebuild Model', type:'text', placeholder:'serving model' },
-    { key:'time_sensitive_files',      label:'Time-Sensitive Files (one per line)', type:'list', full:true },
-  ]},
-  { id:'retrieval', label:'Retrieval', fields:[
-    { key:'similarity_threshold', label:'Similarity Threshold', type:'number', def:0.28, step:'0.01', min:0, max:1 },
-    { key:'rag_top_k',            label:'Top-K Wiki Pages',     type:'number', def:4, min:1 },
-    { key:'max_context_tokens',   label:'Max Context Tokens',   type:'number', nullable:true, placeholder:'auto' },
-    { key:'max_response_bytes',   label:'Max Response Bytes',   type:'number', def:230, min:50, max:256 },
-  ]},
-  { id:'cache', label:'Cache & Response', fields:[
-    { key:'persistent_cache',    label:'Persistent Cache',   type:'bool' },
-    { key:'response_cache_ttl',  label:'Cache TTL (s)',      type:'number', def:300 },
-    { key:'auto_send_chunks',    label:'Auto-Send Chunks',   type:'number', def:3 },
-    { key:'busy_notice',         label:'Busy Notice',        type:'bool' },
-  ]},
-  { id:'memory', label:'Conversation Memory', fields:[
-    { key:'memory_max_turns',   label:'Max Turns (0 = off)',  type:'number', def:0, min:0 },
-    { key:'memory_ttl',         label:'Memory TTL (s)',        type:'number', def:3600 },
-    { key:'persistent_memory',  label:'Persistent Memory',    type:'bool' },
-  ]},
-  { id:'board', label:'Community Board', fields:[
-    { key:'board_enabled',      label:'Enable Board',         type:'bool' },
-    { key:'board_max_posts',    label:'Max Posts',            type:'number', def:50 },
-    { key:'board_post_ttl',     label:'Post TTL (s)',         type:'number', def:86400 },
-    { key:'board_show_count',   label:'Posts per !board',     type:'number', def:5 },
-    { key:'board_persist',      label:'Persist Board',        type:'bool' },
-    { key:'board_rate_limit',   label:'Rate Limit (posts)',   type:'number', def:3 },
-    { key:'board_rate_window',  label:'Rate Window (s)',      type:'number', def:3600 },
-  ]},
-  { id:'facts', label:'Sensor Facts (Tier 0)', fields:[
-    { key:'fact_feed_file',              label:'Sensor Feed File',      type:'text',   placeholder:'cache/sensor_feed.json' },
-    { key:'fact_watch_interval_seconds', label:'Watch Interval (s)',    type:'number', def:30 },
-    { key:'fact_query_keywords',         label:'Keywords (one per line)', type:'list', full:true },
-  ]},
-  { id:'logging', label:'Logging', fields:[
-    { key:'log_level', label:'Log Level', type:'select', options:['debug','info','warning','error'] },
-    { key:'log_file',  label:'Log File',  type:'text', placeholder:'none (simulator: del_fi.log)' },
-  ]},
-];
-
-// ── Helpers ────────────────────────────────────────────────────────────────
-async function api(path, opts) {
-  const res = await fetch(path, opts);
-  let body = null;
-  try { body = await res.json(); } catch (e) { /* non-JSON error page */ }
-  if (!res.ok && res.status !== 404 && !(body && body.error)) throw new Error(`HTTP ${res.status}`);
-  return body || {};
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+async function api(path, body, raw) {
+  const opts = body === undefined ? {} : raw
+    ? { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  let data;
+  try { data = await (await fetch(path, opts)).json(); }
+  catch { data = { ok: false, error: 'Del-Fi did not answer. Is it still running?' }; }
+  if (data.ok === false) toast(data.error || 'That did not work.', true);
+  return data;
+}
+let toastTimer;
+function toast(text, bad) {
+  $('toast').textContent = text; $('toast').className = bad ? 'bad' : ''; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, bad ? 8000 : 3000);
 }
 
-// State-changing calls must be JSON: the server rejects anything else,
-// which stops other websites from posting to this local GUI.
-function post(path, data) {
-  return api(path, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(data || {}),
-  });
-}
-
-// Start a wiki build and poll until it finishes; returns the final status.
-async function runWikiBuild(outputId) {
-  const start = await post('/api/wiki/build');
-  if (!start.ok) return {ok: false, output: start.error || 'could not start build'};
-  for (;;) {
-    await new Promise(r => setTimeout(r, 2000));
-    const st = await api('/api/wiki/build/status');
-    showOutput(outputId, (st.output || 'Building…') + (st.running ? `\n… ${st.elapsed_s}s` : ''), true);
-    if (!st.running) return {ok: st.returncode === 0, output: st.output || ''};
-  }
-}
-
-function fmtUptime(s) {
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s/60)}m ${s%60}s`;
-  const h = Math.floor(s/3600), m = Math.floor((s%3600)/60);
-  return `${h}h ${m}m`;
-}
-
-function fmtTs(ts) {
-  const d = new Date(ts * 1000);
-  return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) + ' ' + d.toLocaleDateString();
-}
-
-function fmtBytes(n) {
-  if (n < 1024) return `${n}B`;
-  return `${(n/1024).toFixed(1)}KB`;
-}
-
-let _toastTimer = null;
-function toast(msg, type='ok') {
-  const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.className = type;
-  el.style.display = 'block';
-  clearTimeout(_toastTimer);
-  _toastTimer = setTimeout(() => { el.style.display='none'; }, 3000);
-}
-
-function showOutput(id, text, ok) {
-  const el = document.getElementById(id);
-  el.textContent = text;
-  el.className = 'output-box visible ' + (ok ? 'ok' : 'err');
-}
-
-function setBtn(btn, loading) {
-  btn.disabled = loading;
-  btn.classList.toggle('loading', loading);
-}
-
-// ── Tab Navigation ─────────────────────────────────────────────────────────
+// ── Tabs ──
+const loaders = { library: loadLibrary, try: startChat, settings: loadConfig, board: loadBoard, log: loadLog };
 function showTab(name) {
-  if (gCurrentTab === name) return;
-  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-  document.querySelectorAll('nav.sidebar button').forEach(b => b.classList.remove('active'));
-  document.getElementById('tab-'+name).classList.add('active');
-  document.querySelector(`nav.sidebar button[onclick="showTab('${name}')"]`).classList.add('active');
-  gCurrentTab = name;
+  for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-selected', b.dataset.tab === name);
+  for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== name;
+  loaders[name]();
+}
+document.querySelector('nav').onclick = e => e.target.dataset.tab && showTab(e.target.dataset.tab);
 
-  if (name === 'dashboard') loadDashboard();
-  else if (name === 'config') loadConfig();
-  else if (name === 'wiki') loadWiki();
-  else if (name === 'board') loadBoard();
-  else if (name === 'logs') loadLogs();
+async function loadStatus() {
+  const s = await api('/api/status');
+  if (!s.node_name) return;
+  limit = s.limit;
+  document.title = s.node_name + ' · Del-Fi';
+  $('node').textContent = s.node_name;
+  $('facts').textContent = `${s.pages} pages · ${s.board} · chat: ${s.chat || 'off'} · search: ${s.search ? 'words and meaning' : 'words'} · v${s.version}`;
+  const why = [s.chat_problem, s.search_problem].filter(Boolean).join(' ');
+  if (why) $('facts').append(el('div', { className: 'warn', textContent: why }));
 }
 
-// ── Dashboard ──────────────────────────────────────────────────────────────
-async function loadDashboard() {
-  try {
-    gStatus = await api('/api/status');
-    const s = gStatus;
-    document.getElementById('hdr-node').textContent = s.node_name;
-    document.getElementById('hdr-version').textContent = 'v' + s.version;
-    document.getElementById('hdr-model').textContent = s.model;
-    const ho = document.getElementById('hdr-ollama');
-    ho.textContent = 'ollama: ' + (s.ollama_ok ? '● ok' : '● down');
-    ho.className = s.ollama_ok ? 'ok' : 'err';
-
-    document.getElementById('dc-name').textContent = s.node_name;
-    document.getElementById('dc-type').textContent = [
-      s.model, s.oracle_type || 'oracle'
-    ].filter(Boolean).join(' · ');
-
-    const oc = document.getElementById('dc-ollama-card');
-    document.getElementById('dc-ollama').textContent = s.ollama_ok ? '● connected' : '● down';
-    oc.className = 'card ' + (s.ollama_ok ? 'ok' : 'err');
-    document.getElementById('dc-models').textContent = s.ollama_models.length
-      ? s.ollama_models.slice(0,4).join(', ')
-      : s.ollama_host;
-
-    document.getElementById('dc-pages').textContent =
-      s.wiki_page_count + ' wiki page' + (s.wiki_page_count!==1?'s':'');
-    document.getElementById('dc-sources').textContent =
-      s.knowledge_file_count + ' source file' + (s.knowledge_file_count!==1?'s':'') +
-      (s.knowledge_folder ? '\n' + s.knowledge_folder : '');
-    document.getElementById('dc-config').textContent = s.config_path;
-    document.getElementById('dc-uptime').textContent = 'uptime: ' + fmtUptime(s.uptime_s);
-    document.getElementById('sidebar-footer').textContent = s.node_name;
-  } catch(e) {
-    toast('status error: ' + e.message, 'err');
-  }
+// ── Library ──
+async function loadLibrary() {
+  const d = await api('/api/library');
+  if (!d.tree) return;
+  if (!tree) for (const t of d.tree.children) walk(t, n => n.children.length && closed.add(n.id));
+  tree = d.tree;
+  $('label').maxLength = d.label_chars;
+  $('topics').replaceChildren(...d.folders.filter(Boolean).map(f => el('option', { value: f })));
+  let pages = 0, drafts = 0;
+  const count = n => { if (!n.hidden) { pages += n.bytes > 0; drafts += n.draft; n.children.forEach(count); } };
+  count(tree);
+  $('counts').textContent = pages ? `${pages} pages` + (drafts ? `, ${drafts} need a name` : '') : '';
+  $('problems').replaceChildren(...d.files.filter(f => f.error || f.note || f.edited).map(f => el('li', {},
+    el('span', { className: f.error ? 'bad' : f.note ? 'warn' : 'good', textContent: f.error ? 'Not loaded' : f.note ? 'Check' : 'Fixed by you' }),
+    el('span', { className: 'name', textContent: f.name }),
+    f.name.endsWith('.pdf') && !f.error ? el('button', { textContent: 'Fix the text', onclick: () => openFixer(f.name) }) : null,
+    f.error || f.note ? el('span', { className: 'msg', textContent: f.error || f.note }) : null)));
+  drawTree();
+  const keep = current && find(current.id);
+  select(keep || tree);
 }
+function walk(n, f) { f(n); n.children.forEach(c => walk(c, f)); }
+function find(id) { let hit = null; walk(tree, n => { if (n.id === id) hit = n; }); return hit; }
+function parentOf(id) { let hit = null; walk(tree, n => { if (n.children.some(c => c.id === id)) hit = n; }); return hit; }
 
-async function dashBuildWiki(btn) {
-  setBtn(btn, true);
-  showOutput('dash-output', 'Building wiki…', true);
-  try {
-    const r = await runWikiBuild('dash-output');
-    showOutput('dash-output', r.output, r.ok);
-    toast(r.ok ? 'Wiki built.' : 'Build failed.', r.ok ? 'ok' : 'err');
-    loadDashboard();
-  } catch(e) {
-    showOutput('dash-output', e.message, false);
-  }
-  setBtn(btn, false);
-}
-
-async function dashLintWiki(btn) {
-  setBtn(btn, true);
-  try {
-    const r = await post('/api/wiki/lint');
-    showOutput('dash-output', (r.stdout || '') + (r.stderr || '') + (r.error || ''), r.ok);
-    toast(r.ok ? 'Wiki clean.' : 'Issues found.', r.ok ? 'ok' : 'warn');
-  } catch(e) {
-    showOutput('dash-output', e.message, false);
-  }
-  setBtn(btn, false);
-}
-
-// ── Config ─────────────────────────────────────────────────────────────────
-async function loadConfig() {
-  try {
-    const r = await api('/api/config');
-    gConfig = r.config || {};
-    gConfigDirty = false;
-    buildConfigForm(gConfig);
-    document.getElementById('cfg-status').textContent = '';
-    document.getElementById('cfg-status').className = 'status-msg';
-  } catch(e) {
-    toast('config load error: ' + e.message, 'err');
-  }
-}
-
-function buildConfigForm(cfg) {
-  const form = document.getElementById('config-form');
-  form.innerHTML = '';
-  CFG_SCHEMA.forEach(section => {
-    const sec = document.createElement('div');
-    sec.className = 'cfg-section';
-
-    const hdr = document.createElement('div');
-    hdr.className = 'cfg-section-hdr';
-    hdr.innerHTML = `${section.label} <span class="arrow">▾</span>`;
-    hdr.onclick = () => {
-      hdr.classList.toggle('collapsed');
-      fields.style.display = hdr.classList.contains('collapsed') ? 'none' : 'grid';
-    };
-    sec.appendChild(hdr);
-
-    const fields = document.createElement('div');
-    fields.className = 'cfg-fields';
-    fields.id = 'sec-' + section.id;
-
-    section.fields.forEach(f => {
-      const val = cfg[f.key];
-      fields.appendChild(buildField(f, val));
-    });
-
-    sec.appendChild(fields);
-    form.appendChild(sec);
-  });
-}
-
-function buildField(f, value) {
-  const wrap = document.createElement('div');
-  wrap.className = 'cfg-field' + (f.full ? ' full' : '');
-
-  if (f.type === 'bool') {
-    wrap.classList.add('cfg-bool');
-    const inp = document.createElement('input');
-    inp.type = 'checkbox';
-    inp.id = 'f-' + f.key;
-    inp.dataset.key = f.key;
-    inp.dataset.ftype = 'bool';
-    inp.checked = !!(value !== undefined ? value : false);
-    inp.onchange = markDirty;
-    const lbl = document.createElement('label');
-    lbl.setAttribute('for', 'f-' + f.key);
-    lbl.textContent = f.label;
-    wrap.appendChild(inp);
-    wrap.appendChild(lbl);
-    return wrap;
-  }
-
-  const lbl = document.createElement('label');
-  lbl.setAttribute('for', 'f-' + f.key);
-  lbl.innerHTML = f.label + (f.required ? ' <span class="req">*</span>' : '');
-  wrap.appendChild(lbl);
-
-  let inp;
-  if (f.type === 'select') {
-    inp = document.createElement('select');
-    inp.id = 'f-' + f.key;
-    inp.dataset.key = f.key;
-    inp.dataset.ftype = 'select';
-    (f.options || []).forEach(opt => {
-      const o = document.createElement('option');
-      o.value = opt;
-      o.textContent = opt || '— default —';
-      if ((value !== undefined ? value : (f.def || '')) === opt) o.selected = true;
-      inp.appendChild(o);
-    });
-  } else if (f.type === 'textarea' || f.type === 'list') {
-    inp = document.createElement('textarea');
-    inp.id = 'f-' + f.key;
-    inp.dataset.key = f.key;
-    inp.dataset.ftype = f.type;
-    inp.rows = f.rows || 3;
-    if (f.type === 'list') {
-      inp.value = Array.isArray(value) ? value.join('\n') : (value || '');
-    } else {
-      inp.value = value !== undefined ? value : (f.def || '');
-    }
-  } else {
-    inp = document.createElement('input');
-    inp.type = f.type === 'number' ? 'number' : 'text';
-    inp.id = 'f-' + f.key;
-    inp.dataset.key = f.key;
-    inp.dataset.ftype = f.type === 'number' ? 'number' : 'text';
-    if (f.step) inp.step = f.step;
-    if (f.min !== undefined) inp.min = f.min;
-    if (f.max !== undefined) inp.max = f.max;
-    if (f.placeholder) inp.placeholder = f.placeholder;
-    else if (f.def !== undefined) inp.placeholder = String(f.def);
-    if (f.type === 'number') {
-      inp.value = (value !== null && value !== undefined) ? value : '';
-    } else {
-      inp.value = value !== undefined ? (value || '') : '';
-    }
-  }
-
-  inp.oninput = markDirty;
-  inp.onchange = markDirty;
-  wrap.appendChild(inp);
-  return wrap;
-}
-
-function collectConfigForm() {
-  const cfg = {};
-  document.querySelectorAll('#config-form [data-key]').forEach(el => {
-    const key = el.dataset.key;
-    const ft = el.dataset.ftype;
-    let val;
-    if (ft === 'bool') {
-      val = el.checked;
-    } else if (ft === 'number') {
-      if (el.value === '') {
-        val = null;
-      } else {
-        val = el.step && parseFloat(el.step) < 1 ? parseFloat(el.value) : parseInt(el.value, 10);
-        if (isNaN(val)) val = null;
-      }
-    } else if (ft === 'list') {
-      val = el.value.trim() ? el.value.trim().split('\n').map(l=>l.trim()).filter(l=>l) : null;
-    } else {
-      val = el.value.trim() || null;
-    }
-    if (val !== null && val !== undefined) cfg[key] = val;
-  });
-  return cfg;
-}
-
-function markDirty() {
-  if (!gConfigDirty) {
-    gConfigDirty = true;
-    const st = document.getElementById('cfg-status');
-    st.textContent = '● unsaved changes';
-    st.className = 'status-msg warn';
-  }
-}
-
-async function saveConfig(btn) {
-  const cfg = collectConfigForm();
-  if (!cfg.node_name) { toast('node_name is required', 'err'); return; }
-  if (!cfg.model) { toast('model is required', 'err'); return; }
-  setBtn(btn, true);
-  try {
-    const managed = [...document.querySelectorAll('#config-form [data-key]')].map(el => el.dataset.key);
-    const r = await post('/api/config', {config: cfg, managed_keys: managed});
-    if (r.ok) {
-      gConfigDirty = false;
-      const st = document.getElementById('cfg-status');
-      st.textContent = '✓ saved';
-      st.className = 'status-msg ok';
-      toast(r.backup ? 'Config saved (previous version: config.yaml.bak).' : 'Config saved.', 'ok');
-      loadDashboard();
-    } else {
-      toast('Save failed: ' + r.error, 'err');
-    }
-  } catch(e) {
-    toast('Save error: ' + e.message, 'err');
-  }
-  setBtn(btn, false);
-}
-
-// ── Wiki ───────────────────────────────────────────────────────────────────
-async function loadWiki() {
-  document.getElementById('wiki-status').textContent = '';
-  try {
-    const [pr, kr] = await Promise.all([
-      api('/api/wiki/pages'),
-      api('/api/knowledge/files'),
-    ]);
-    renderWikiPages(pr.pages || []);
-    renderSources(kr.files || [], kr.folder || '');
-  } catch(e) {
-    toast('wiki load error: ' + e.message, 'err');
-  }
-}
-
-function renderWikiPages(pages) {
-  const list = document.getElementById('wiki-page-list');
-  if (!pages.length) {
-    list.innerHTML = '<div class="empty-note">No wiki pages.<br>Run Build Wiki first.</div>';
+function drawTree() {
+  const line = (n, number) => {
+    const open = !closed.has(n.id), menu = n.children.length > 0;
+    const row = el('button', { className: 'row' + (n.hidden ? ' off' : ''), onclick: () => {
+        if (menu && current === n) { open ? closed.add(n.id) : closed.delete(n.id); }
+        else if (menu) closed.delete(n.id);
+        select(n); drawTree(); } },
+      el('span', { className: 'toggle', textContent: menu ? (open ? '−' : '+') : '' }),
+      el('span', { className: 'no', textContent: number || '' }), el('span', { textContent: n.label }),
+      n.draft && !n.hidden ? el('span', { className: 'warn', textContent: 'needs a name' }) : null,
+      el('span', { className: 'size', textContent: menu ? `${n.children.length} inside` : `${n.bytes} bytes` }));
+    row.setAttribute('aria-current', current === n);
+    if (menu) row.setAttribute('aria-expanded', open);
+    return el('li', {}, row, menu && open ? list(n) : null);
+  };
+  const list = n => { let i = 0; return el('ul', {}, ...n.children.map(c => line(c, c.hidden ? 0 : ++i))); };
+  if (!tree.children.length) {
+    $('tree').replaceChildren(el('li', { className: 'dim', textContent: 'Nothing here yet. Add a PDF or Markdown file above. Folders become topics, files subtopics, and headings pages.' }));
     return;
   }
-  list.innerHTML = '';
-  pages.forEach(p => {
-    const item = document.createElement('div');
-    item.className = 'wiki-page-item';
-    item.innerHTML = `<div class="pg-title">${esc(p.title)}</div>
-      <div class="pg-meta">${esc(p.last_ingested || '')}${p.size ? '  ' + fmtBytes(p.size) : ''}</div>`;
-    item.onclick = () => {
-      document.querySelectorAll('.wiki-page-item').forEach(i => i.classList.remove('active'));
-      item.classList.add('active');
-      viewWikiPage(p.slug);
-    };
-    list.appendChild(item);
-  });
+  $('tree').replaceChildren(...list(tree).childNodes);
 }
 
-async function viewWikiPage(slug) {
-  const viewer = document.getElementById('wiki-viewer');
-  viewer.innerHTML = '<div class="wiki-empty">Loading…</div>';
-  try {
-    const r = await api('/api/wiki/page/' + encodeURIComponent(slug));
-    if (r.ok) {
-      viewer.innerHTML = '<pre>' + esc(r.content) + '</pre>';
-    } else {
-      viewer.innerHTML = '<div class="wiki-empty">Not found.</div>';
-    }
-  } catch(e) {
-    viewer.innerHTML = '<div class="wiki-empty">Error: ' + esc(e.message) + '</div>';
+async function select(n) {
+  current = n;
+  const top = n === tree;
+  $('picked').textContent = top ? 'What visitors see first' : n.title;
+  $('edit').hidden = top;
+  if (!top) {
+    $('label').value = n.label;
+    $('hide').textContent = n.hidden ? 'Show again' : 'Hide';
+    $('fix').hidden = !n.source.endsWith('.pdf');
+    $('origin').textContent = 'From ' + n.source;
   }
+  const d = await api('/api/screens?id=' + encodeURIComponent(n.id));
+  if (current !== n || !d.screens) return;
+  const total = d.screens.reduce((t, s) => t + s.seconds, 0);
+  $('airtime').textContent = `${d.screens.length} message${d.screens.length > 1 ? 's' : ''}, ${total.toFixed(1)} s on air per hop (LongFast)`;
+  $('screens').replaceChildren(...d.screens.flatMap(s => [
+    el('div', { className: 'msg-in', textContent: s.text }),
+    el('div', { className: 'meta', textContent: `${s.bytes} of ${d.limit} bytes` })]));
+  $('screens').scrollTop = 0;
 }
+async function change(body, done) {
+  const d = await api('/api/page', { id: current.id, ...body });
+  if (d.ok) { toast(done); await loadLibrary(); }
+}
+$('rename').onclick = () => change({ label: $('label').value }, 'Name saved');
+$('label').onkeydown = e => e.key === 'Enter' && $('rename').click();
+$('hide').onclick = () => change({ hide: !current.hidden }, current.hidden ? 'Shown again' : 'Hidden from visitors');
+$('suggest').onclick = async () => {
+  $('suggest').disabled = true; $('suggest').textContent = 'Thinking…';
+  const d = await api('/api/suggest', { id: current.id });
+  $('suggest').disabled = false; $('suggest').textContent = 'Suggest a name';
+  if (d.label) { $('label').value = d.label; toast('A suggestion. Check it, then save.'); }
+};
+async function move(by) {
+  const p = parentOf(current.id), ids = p.children.map(c => c.id), i = ids.indexOf(current.id), j = i + by;
+  if (j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  if ((await api('/api/order', { menu: p.id, ids })).ok) await loadLibrary();
+}
+$('up').onclick = () => move(-1); $('down').onclick = () => move(1);
 
-function renderSources(files, folder) {
-  document.getElementById('wiki-src-folder').textContent = folder;
-  const el = document.getElementById('wiki-sources');
-  if (!files.length) {
-    el.innerHTML = '<div class="empty-note">No source files in knowledge/ folder.</div>';
-    return;
+async function upload(files) {
+  for (const f of files) {
+    toast('Loading ' + f.name + '…');
+    const q = new URLSearchParams({ name: f.name, folder: $('topic').value });
+    const d = await api('/api/upload?' + q, f, true);
+    if (d.ok) toast(d.file?.error ? f.name + ' was added but can\'t be read' : `${f.name}: ${d.file?.pages ?? 0} pages`, !!d.file?.error);
   }
-  el.innerHTML = '<div class="sources-list">'
-    + files.map(f => `<div class="source-item">
-        <span class="src-name">${esc(f.name)}</span>
-        <span class="src-meta">${fmtBytes(f.size)} · ${new Date(f.modified*1000).toLocaleDateString()}</span>
-      </div>`).join('')
-    + '</div>';
+  await loadLibrary(); loadStatus();
 }
+$('choose').onclick = () => $('picker').click();
+$('picker').onchange = async () => { await upload($('picker').files); $('picker').value = ''; };
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); upload(e.dataTransfer.files); };
 
-async function buildWiki(btn) {
-  const st = document.getElementById('wiki-status');
-  st.textContent = 'building…';
-  st.className = 'status-msg';
-  setBtn(btn, true);
-  try {
-    const r = await runWikiBuild('wiki-build-output');
-    showOutput('wiki-build-output', r.output, r.ok);
-    st.textContent = r.ok ? '✓ built' : '✗ failed';
-    st.className = 'status-msg ' + (r.ok ? 'ok' : 'err');
-    toast(r.ok ? 'Wiki built.' : 'Build failed.', r.ok ? 'ok' : 'err');
-    if (r.ok) loadWiki();
-  } catch(e) {
-    st.textContent = '✗ error';
-    st.className = 'status-msg err';
-    showOutput('wiki-build-output', e.message, false);
-  }
-  setBtn(btn, false);
+let fixing = '';
+async function openFixer(name) {
+  const d = await api('/api/text?name=' + encodeURIComponent(name));
+  if (!d.ok) return;
+  fixing = name; $('fixname').textContent = name; $('fixtext').value = d.text; $('fixer').showModal();
+  $('fixtext').scrollTop = 0; $('fixtext').setSelectionRange(0, 0);
 }
-
-async function lintWiki(btn) {
-  const st = document.getElementById('wiki-status');
-  st.textContent = 'linting…';
-  setBtn(btn, true);
-  try {
-    const r = await post('/api/wiki/lint');
-    showOutput('wiki-build-output', (r.stdout||'') + (r.stderr||'') + (r.error||''), r.ok);
-    st.textContent = r.ok ? '✓ clean' : '⚠ issues';
-    st.className = 'status-msg ' + (r.ok ? 'ok' : 'warn');
-    toast(r.ok ? 'Wiki clean.' : 'Issues found — see output.', r.ok ? 'ok' : 'warn');
-  } catch(e) {
-    st.textContent = '✗ error';
-    st.className = 'status-msg err';
-  }
-  setBtn(btn, false);
+async function saveFix(text) {
+  if ((await api('/api/text', { name: fixing, text })).ok) { $('fixer').close(); toast('Saved'); loadLibrary(); }
 }
+$('fix').onclick = () => openFixer(current.source);
+$('fixsave').onclick = () => saveFix($('fixtext').value);
+$('fixundo').onclick = () => saveFix(null);
+$('fixclose').onclick = () => $('fixer').close();
 
-// ── Simulator ──────────────────────────────────────────────────────────────
-function clearSim() {
-  document.getElementById('sim-chat').innerHTML =
-    '<div class="empty-note" style="margin:auto;">History cleared.</div>';
+// ── Try it ──
+function startChat(fresh) {
+  if (visitor && !fresh) { $('message').focus(); return; }
+  visitor = '!gui' + Math.random().toString(16).slice(2, 7);
+  $('chat').replaceChildren(); $('message').focus();
 }
-
-function appendSimMsg(text, side) {
-  const chat = document.getElementById('sim-chat');
-  const empty = chat.querySelector('.empty-note');
-  if (empty) empty.remove();
-  const msg = document.createElement('div');
-  msg.className = 'sim-msg ' + side;
-  if (side === 'sent') {
-    msg.textContent = text;
-  } else {
-    const label = document.createElement('div');
-    label.className = 'sim-sender';
-    label.textContent = 'ORACLE';
-    msg.appendChild(label);
-    const body = document.createElement('div');
-    body.textContent = text;
-    msg.appendChild(body);
-  }
-  chat.appendChild(msg);
-  chat.scrollTop = chat.scrollHeight;
-}
-
-async function sendSim() {
-  const inp = document.getElementById('sim-input');
-  const text = inp.value.trim();
+function bubble(kind, text) { $('chat').append(el('div', { className: kind, textContent: text })); $('chat').scrollTop = 1e9; return $('chat').lastChild; }
+$('say').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('message').value.trim();
   if (!text) return;
-  const sender = document.getElementById('sim-sender').value.trim() || '!gui00000';
-  inp.value = '';
-  appendSimMsg(text, 'sent');
+  $('message').value = '';
+  bubble('msg-out', text);
+  const wait = bubble('meta', '…');
+  const d = await api('/api/simulate', { sender: visitor, text });
+  wait.remove();
+  for (const r of d.responses || []) bubble('msg-in', r);
+  if (d.responses?.length) bubble('meta', `${new Blob(d.responses).size} bytes` + (d.seconds >= .2 ? `, ${d.seconds} s to answer` : ''));
+};
+$('again').onclick = () => startChat(true);
 
-  const btn = document.getElementById('sim-send-btn');
-  setBtn(btn, true);
-  const st = document.getElementById('sim-status');
-  st.textContent = 'thinking…';
-  st.className = 'status-msg';
-
-  try {
-    const r = await post('/api/simulate', {sender, text});
-    st.textContent = '';
-    if (r.ok) {
-      (r.responses || []).forEach(resp => appendSimMsg(resp, 'received'));
-      if (!r.responses || !r.responses.length) appendSimMsg('(no response)', 'received err');
-    } else {
-      const err = document.createElement('div');
-      err.className = 'sim-msg received err';
-      err.textContent = 'Error: ' + (r.error || 'unknown');
-      document.getElementById('sim-chat').appendChild(err);
-    }
-  } catch(e) {
-    st.textContent = 'error';
-    st.className = 'status-msg err';
-    appendSimMsg('Network error: ' + e.message, 'received err');
-  }
-  setBtn(btn, false);
-  inp.focus();
+// ── Settings ──
+const FIELDS = [
+  ['node_name', 'Name of this node', 'text', 'Shown at the top of the menu.'],
+  ['personality', 'Personality', 'area', 'One or two sentences about who is answering, e.g. "You are the friendly naturalist of Cedar Creek."'],
+  ['fallback_message', 'When nothing here answers a question', 'text', 'Leave empty for a standard reply.'],
+  ['model', 'Chat model', 'text', 'auto picks one for this board. none turns chat off; menus and search keep working.'],
+  ['engine', 'Model server', ['auto', 'ollama', 'litert-lm', 'openai', 'none'], 'auto uses LiteRT-LM when it runs here, else Ollama.'],
+  ['embedding_model', 'Search model', 'text', 'auto, a model name, or none to search by words only.'],
+  ['radio_connection', 'Radio connection', ['serial', 'tcp', 'ble'], ''],
+  ['radio_port', 'Radio port or address', 'text', 'e.g. /dev/ttyUSB0, /dev/ttyACM0 or 192.168.1.20'],
+  ['max_response_bytes', 'Longest message (bytes)', 'number', '200 fits every phone app; 220 is the most an encrypted message can hold.'],
+  ['board_enabled', 'Message board (!board and !post)', 'bool', ''],
+];
+async function loadConfig() {
+  const d = await api('/api/config');
+  if (!d.config) return;
+  $('config').replaceChildren(...FIELDS.map(([key, name, type, help]) => {
+    const value = d.config[key];
+    let input;
+    if (type === 'area') input = el('textarea', { rows: 3, value: value ?? '' });
+    else if (type === 'bool' || Array.isArray(type)) {
+      const options = type === 'bool' ? ['off', 'on'] : type;
+      input = el('select', {}, ...options.map(o => el('option', { textContent: o })));
+      input.value = type === 'bool' ? (value ? 'on' : 'off') : (value ?? options[0]);
+    } else input = el('input', { type, value: value ?? '', placeholder: ['model', 'embedding_model'].includes(key) ? 'auto' : key === 'max_response_bytes' ? '200' : '' });
+    input.dataset.key = key; input.dataset.type = Array.isArray(type) ? 'choice' : type;
+    return el('label', {}, el('span', { textContent: name }), input, help ? el('small', { textContent: help }) : null);
+  }));
 }
+$('config').onsubmit = e => { e.preventDefault(); $('save').click(); };
+$('save').onclick = async () => {
+  const config = {}, inputs = [...$('config').querySelectorAll('[data-key]')];
+  for (const i of inputs) {
+    const v = i.value.trim();
+    if (i.dataset.type === 'bool') config[i.dataset.key] = v === 'on';
+    else if (v !== '') config[i.dataset.key] = i.dataset.type === 'number' ? Number(v) : v;
+  }
+  const d = await api('/api/config', { config, managed_keys: inputs.map(i => i.dataset.key) });
+  if (d.ok) { toast('Settings saved'); loadStatus(); }
+};
 
-// ── Board ──────────────────────────────────────────────────────────────────
+// ── Board and log ──
 async function loadBoard() {
-  try {
-    const r = await api('/api/board');
-    const posts = r.posts || [];
-    document.getElementById('board-count').textContent = posts.length + ' post' + (posts.length!==1?'s':'');
-    const el = document.getElementById('board-posts');
-    if (!posts.length) {
-      el.innerHTML = '<div class="empty-note">No posts.</div>';
-      return;
-    }
-    // Sort newest first
-    posts.sort((a,b) => b.ts - a.ts);
-    el.innerHTML = posts.map(p =>
-      `<div class="post-item">
-        <div class="post-text">${esc(p.text)}</div>
-        <div class="post-meta">${esc(p.sender || '?')} · ${fmtTs(p.ts || 0)}</div>
-      </div>`
-    ).join('');
-  } catch(e) {
-    toast('board error: ' + e.message, 'err');
-  }
+  const d = await api('/api/board');
+  $('posts').replaceChildren(...(d.posts || []).slice().reverse().map(p => el('li', {},
+    el('span', { className: 'dim', textContent: new Date(p.ts * 1000).toLocaleString() + ' ' + p.sender }),
+    el('span', { textContent: p.text }))));
+  if (!d.posts?.length) $('posts').append(el('li', { className: 'dim', textContent: 'No messages. Visitors post with !post when the board is on (Settings).' }));
+}
+async function loadLog() {
+  const d = await api('/api/logs?lines=300');
+  $('logfile').textContent = d.lines?.length ? d.file : `Nothing in ${d.file}. Set log_file in config.yaml to keep a log, or run journalctl -u del-fi.`;
+  $('lines').textContent = (d.lines || []).join('\n'); $('lines').scrollTop = 1e9;
 }
 
-async function boardPost(btn) {
-  const sender = document.getElementById('bp-sender').value.trim() || '!gui00000';
-  const text = document.getElementById('bp-text').value.trim();
-  if (!text) { toast('Enter post text', 'warn'); return; }
-  setBtn(btn, true);
-  try {
-    const r = await post('/api/board/post', {sender, text});
-    if (r.ok) {
-      document.getElementById('bp-text').value = '';
-      toast(r.result || 'Posted.', r.result && r.result.startsWith('Posted') ? 'ok' : 'warn');
-      loadBoard();
-    } else {
-      toast('Post failed: ' + (r.error || ''), 'err');
-    }
-  } catch(e) {
-    toast('error: ' + e.message, 'err');
-  }
-  setBtn(btn, false);
-}
-
-// ── Logs ───────────────────────────────────────────────────────────────────
-async function loadLogs() {
-  const n = document.getElementById('log-lines').value;
-  try {
-    const r = await api('/api/logs?lines=' + n);
-    document.getElementById('log-file').textContent = r.file || '';
-    const el = document.getElementById('logs-output');
-    if (!r.lines || !r.lines.length) {
-      el.innerHTML = '<span style="color:var(--dim)">No log file yet. Run the daemon to generate logs.</span>';
-      return;
-    }
-    el.innerHTML = r.lines.map((l,i) =>
-      `<div class="log-line">${esc(l)}</div>`
-    ).join('');
-    el.scrollTop = el.scrollHeight;
-  } catch(e) {
-    toast('logs error: ' + e.message, 'err');
-  }
-}
-
-function toggleAutoLogs() {
-  const btn = document.getElementById('auto-log-btn');
-  if (gLogsInterval) {
-    clearInterval(gLogsInterval);
-    gLogsInterval = null;
-    btn.textContent = 'Auto: Off';
-    btn.classList.remove('success');
-  } else {
-    gLogsInterval = setInterval(loadLogs, 3000);
-    btn.textContent = 'Auto: On';
-    btn.classList.add('success');
-    loadLogs();
-  }
-}
-
-// ── Utility ────────────────────────────────────────────────────────────────
-function esc(s) {
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-}
-
-// ── Init ───────────────────────────────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', () => {
-  loadDashboard();
-});
+loadStatus(); showTab('library');
 </script>
 </body>
 </html>

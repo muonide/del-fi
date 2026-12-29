@@ -26,3 +26,22 @@ def one_line(text: str) -> str:
     """Collapse all whitespace to single spaces and drop non-printable chars."""
     collapsed = " ".join(str(text).split())
     return "".join(ch for ch in collapsed if ch.isprintable())
+
+
+def stem(word: str) -> str:
+    """Strip common English endings, so "trails" finds "trail"."""
+    if len(word) <= 3:
+        return word
+    for ending, put in (("ies", "y"), ("sses", "ss"), ("ches", "ch"), ("shes", "sh"),
+                        ("xes", "x"), ("ing", ""), ("ed", ""), ("s", "")):
+        if word.endswith(ending) and len(word) - len(ending) >= 3 and not word.endswith("ss"):
+            root = word[: -len(ending)] + put
+            # "stopped" -> "stop"
+            if ending in ("ing", "ed") and len(root) > 3 and root[-1] == root[-2] and root[-1] not in "lsz":
+                root = root[:-1]
+            return root.rstrip("e") if len(root) > 4 else root
+    return word.rstrip("e") if len(word) > 4 else word
+
+
+def stem_words(text: str) -> list[str]:
+    return [stem(w) for w in tokenize(text)]

@@ -1,0 +1,64 @@
+# Scripted visits, for checking answers and timing them on your hardware:
+#
+#   python main.py --bench examples/DAWN-CHORUS/conversations.yaml
+#
+# Each visit is a list of messages from one person. "expect" is a pattern
+# the reply must contain, "avoid" one it must not; both are optional.
+
+- visit: woodpecker
+  messages:
+    - {say: "big woodpecker on a dead tree, what is it?", expect: "pileated"}
+    - {say: "black with a red crest", expect: "pileated"}
+    - {say: "is it here in winter?", expect: "\\byes|year.round|all year"}
+    - {say: "what does it sound like?", expect: "wuk|drum|laugh"}
+
+- visit: which trail
+  messages:
+    - {say: "which trail is best for owls?", expect: "cedar trail"}
+    - {say: "how long is it?", expect: "0?\\.8"}
+    - {say: "can I bring my dog?", expect: "\\bno\\b|not allowed|aren't allowed|can't"}
+    - {say: "ok where can we go then?", expect: "creek loop|meadow path"}
+
+- visit: hummingbird feeder
+  messages:
+    - {say: "how do I make hummingbird food?", expect: "4 parts|four parts|1:4"}
+    - {say: "how often do I change it?", expect: "2.{0,6}3 days|two.{0,6}three days"}
+    - {say: "can I use honey instead?", expect: "\\bno\\b|never|don't|not use"}
+    - {say: "thanks!", expect: "welcome|any time|glad", avoid: "sugar|don't have"}
+
+- visit: browsing, then asking about the open page
+  messages:
+    - {say: "hi", expect: "1 Birding"}
+    - {say: "trails", expect: "2 Cedar Trail"}
+    - {say: "2", expect: "CEDAR TRAIL"}
+    - {say: "can I bring my dog?", expect: "\\bno\\b|not allowed|aren't allowed|can't"}
+    - {say: "how long is it?", expect: "0?\\.8"}
+    - {say: "0", expect: "TRAILS"}
+
+- visit: a page, then something else entirely
+  messages:
+    - {say: "cedar trail", expect: "CEDAR TRAIL"}
+    - {say: "what do I feed hummingbirds?", expect: "sugar|nectar|flower|currant"}
+
+- visit: sums
+  messages:
+    - {say: "how much sugar do I mix with 6 cups of water for hummingbirds?", expect: "1\\.5|1 ?1/2|one and a half|1½"}
+    - {say: "which is longer, creek loop or meadow path, and by how much?", expect: "0?\\.6"}
+
+- visit: wheelchair
+  messages:
+    - {say: "my dad uses a wheelchair and wants to see herons in May, where should we go?", expect: "boardwalk|blind"}
+
+- visit: closed season
+  messages:
+    - {say: "can I walk to the osprey nest in june?", expect: "\\bno\\b|closed|closes"}
+    - {say: "what about september?", expect: "\\byes|open"}
+
+- visit: look-alikes
+  messages:
+    - {say: "robin sized black and white woodpecker with a long bill?", expect: "hairy"}
+
+- visit: not in the pages
+  messages:
+    - {say: "what's the wifi password at the visitor center?", expect: "don't have|do not|isn't"}
+    - {say: "when do the penguins nest here?", expect: "don't|do not|no |aren't"}

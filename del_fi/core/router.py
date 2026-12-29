@@ -1,131 +1,119 @@
-"""Query routing and command dispatch for Del-Fi.
+"""The board itself: what each message means and what goes back.
 
-Routes incoming messages to commands (inline) or the tier hierarchy:
-  Tier 0 — FactStore (sensor facts, no LLM)
-  Tier 1 — WikiEngine (BM25 + LLM on compiled wiki pages)
-  Tier 2 — PeerCache (trusted peer Q&A)
-  Tier 3 — GossipDirectory (referrals only)
-  Fallback — fallback_message config value
+A visitor reads menus and pages with single numbers, and can type a
+question at any point. Everything except a question is answered at once,
+without the model (quick()). Questions go through answer(), which the
+dispatcher runs on its worker thread:
 
-Long responses (answers and command output alike) are buffered per
-sender: the first few chunks are auto-sent and !more fetches the rest.
+    number, 0, M      open, go back, more
+    a topic's name    jump there
+    !command          commands
+    thanks, hello     small talk
+    sensor words      live readings (Tier 0, facts.py)
+    anything else     a question about the page they're on, or any page
 
-The dispatcher thread (commands) and the query worker both call into the
-Router, so shared state is guarded by self._lock. The lock is never held
-across an LLM call.
+The dispatcher thread (quick) and the worker (answer, prepare_next) both
+come through here. self._lock guards the state and is never held while
+the model is working.
 """
 
-import json
 import logging
 import os
+import random
+import re
 import threading
 import time
+from collections import OrderedDict
 
+from del_fi.core.ask import Asker, Talk
 from del_fi.core.board import Board
 from del_fi.core.facts import FactStore
+from del_fi.core.formatter import byte_len, paginate
 from del_fi.core.fsutil import write_atomic
-from del_fi.core.formatter import (
-    MORE_TAG,
-    byte_len,
-    format_response,
-    paginate,
-    truncate_at_sentence,
-)
-from del_fi.core.knowledge import LLMError, WikiEngine
-from del_fi.core.memory import ConversationMemory
 from del_fi.core.peers import GossipDirectory, PeerCache
+from del_fi.core.screens import answer_parts, choice_screen, menu_screen, pack, page_parts
+from del_fi.core.session import Session, Sessions
+from del_fi.library.library import Library, Node, Tree, find_by_name
+from del_fi.library.search import Hit, Index, VectorStore, quote
+from del_fi.llm.embed import Embedder
+from del_fi.llm.engine import Engine, Reply
+from del_fi.llm.http import LLMError
 
 log = logging.getLogger("del_fi.core.router")
 
-# !more buffers expire after 10 minutes of inactivity
-MORE_BUFFER_TTL = 600
+MAX_CACHED_ANSWERS = 200
+PAGE_CHARS_FOR_MODEL = 2400
+SEE_PAGES = 2
 
-# Default auto-send window (config key: auto_send_chunks)
-AUTO_SEND_CHUNKS = 3
+_MORE = {"m", "more", "+", "n", "next", "!more"}
+_BACK = {"0", "b", "back", "up", "exit"}
+_TOP = {"menu", "top", "home", "start", "main", "main menu", "topics", "list", "index", "!topics", "!menu"}
+_HELP = {"?", "help", "h", "commands", "!help", "how does this work"}
 
-# Response cache size cap (entries); expired entries are dropped first.
-MAX_CACHE_ENTRIES = 100
-
-GREETINGS = frozenset({
-    "hi", "hello", "hey", "yo", "sup", "howdy", "hola", "greetings"
-})
-
-
-class MoreBuffer:
-    """Per-sender buffer for chunked responses.
-
-    Tracks all chunks from format_response() and a cursor pointing to
-    the last sent chunk.  Supports !more (next) and !more N (specific,
-    1-indexed).
-    """
-
-    def __init__(self, chunks: list[str], timestamp: float):
-        self.chunks = chunks
-        self.cursor = 0
-        self.timestamp = timestamp
-
-    def next_chunk(self) -> str | None:
-        """Return the next unsent chunk, or None if exhausted."""
-        self.cursor += 1
-        if self.cursor < len(self.chunks):
-            chunk = self.chunks[self.cursor]
-            if self.cursor < len(self.chunks) - 1:
-                chunk += MORE_TAG
-            return chunk
-        return None
-
-    def get_chunk(self, n: int) -> str | None:
-        """Return a specific chunk by 1-based index."""
-        idx = n - 1
-        if 0 <= idx < len(self.chunks):
-            self.cursor = idx
-            chunk = self.chunks[idx]
-            if idx < len(self.chunks) - 1:
-                chunk += MORE_TAG
-            return chunk
-        return None
-
-    @property
-    def expired(self) -> bool:
-        return (time.time() - self.timestamp) > MORE_BUFFER_TTL
-
-    @property
-    def total_chunks(self) -> int:
-        return len(self.chunks)
+_GREETING = re.compile(
+    r"^(?:hi+|hello|hey+|yo|sup|howdy|hola|greetings|good (?:morning|afternoon|evening|day)|morning|evening)"
+    r"(?: (?:there|all|everyone|folks|again|del-?fi))?$")
+_SMALL_TALK: tuple[tuple[re.Pattern, tuple[str, ...]], ...] = (
+    (re.compile(r"^(?:ok(?:ay)? )?(?:many )?(?:thanks?|thank you|thx|ty|cheers|much appreciated)"
+                r"(?: (?:so much|a lot|a bunch|again|very much|you|mate|man|friend))*$"),
+     ("You're welcome!", "Any time!", "Glad to help!")),
+    (re.compile(r"^(?:bye|goodbye|good ?night|see (?:ya|you)(?: later)?|cya|later|73|take care)$"),
+     ("Bye! I'm here when you need me.", "Take care out there!")),
+    (re.compile(r"^(?:ok(?:ay)?|k|cool|nice|great|awesome|perfect|got it|good|good to know|sweet|wow|lol|haha+|neat|"
+                r"interesting|alright|sounds good|will do)$"),
+     ("Anything else? 0 for the menu.",)),
+    (re.compile(r"^(?:how are you|how(?:'s| is) it going|how(?:'s| is) your day(?: going)?|what'?s up)"
+                r"(?: today| doing)?$"),
+     ("Doing well, thanks! What can I look up for you?",)),
+    (re.compile(r"^(?:test|testing|radio check|ping|you there|anyone there|are you there|copy)$"),
+     ("Loud and clear! Send 0 for the menu.",)),
+    (re.compile(r"^(?:no|nope|no thanks|nah|never ?mind|nothing)$"),
+     ("Okay. Send 0 for the menu any time.",)),
+)
+_WHO = re.compile(r"^(?:who|what) (?:are|r) (?:you|u)$|^what is this$|^what can you do$|^what do you do$|^are you (?:a )?(?:bot|human|robot|ai)$")
+_ASKS = re.compile(
+    r"^(?:who|what|when|where|why|how|which|whose|is|are|am|was|were|do|does|did|can|could|will|would|should|"
+    r"may|might|has|have|had|any|i|i'm|my|we|there|it|they|he|she|and|but|so|if|found|need|got|saw)\b")
+_GO = re.compile(r"^(?:go to|open|show(?: me)?|take me to|read|jump to|tell me about|about|info on|more about)\s+")
 
 
 class Router:
-    """Routes incoming messages to commands or the tier hierarchy."""
-
     def __init__(
         self,
         cfg: dict,
-        wiki: WikiEngine,
+        library: Library,
+        engine: Engine,
+        embedder: Embedder,
         peer_cache: PeerCache,
         gossip_dir: GossipDirectory,
         fact_store: FactStore | None = None,
     ):
         self.cfg = cfg
-        self.wiki = wiki
+        self.library = library
+        self.engine = engine
+        self.vectors = VectorStore(embedder, os.path.join(cfg["_cache_dir"], "search"))
         self.peer_cache = peer_cache
         self.gossip_dir = gossip_dir
-        self.facts: FactStore | None = fact_store
+        self.facts = fact_store
+        self.asker = Asker(cfg, engine)
+        self.board = Board(cfg) if cfg.get("board_enabled", False) else None
+        self.sessions = Sessions(cfg.get("session_ttl", 3600))
+        self.limit: int = cfg["max_response_bytes"]
 
         self._lock = threading.RLock()
-        self._io_lock = threading.Lock()  # orders snapshot+write to disk
-        self._more_buffers: dict[str, MoreBuffer] = {}
-        # key -> (response, provenance, timestamp)
-        self._response_cache: dict[str, tuple[str, str | None, float]] = {}
-        self._seen_senders: set[str] = set()
-        self._last_query: dict[str, str] = {}
-        self._start_time = time.time()
-        self._query_count = 0
-        self._cache_file = os.path.join(cfg["_cache_dir"], "response_cache.json")
-        self._cache_dirty = False
+        self._io_lock = threading.Lock()
+        self._index = Index(library.tree, self.vectors)
+        self._cache: OrderedDict[tuple, tuple[str, tuple[str, ...], bool]] = OrderedDict()
+        self._ahead: tuple[str, str] | None = None     # (sender, page id) to read ahead
+        self._searching: dict[str, list[Hit]] = {}     # sender -> pages found, answer pending
+        self._seen: set[str] = set()
+        self._started = time.time()
+        self._questions = 0
+        self.last_reply: Reply | None = None           # timing of the last answer, for --bench
+        self._load_seen()
+        library.on_change(self._library_changed)
 
         self._commands = {
-            "!help": self._cmd_help,
-            "!topics": self._cmd_topics,
             "!status": self._cmd_status,
             "!board": self._cmd_board,
             "!post": self._cmd_post,
@@ -133,496 +121,420 @@ class Router:
             "!forget": self._cmd_forget,
             "!peers": self._cmd_peers,
             "!data": self._cmd_data,
-            "!ping": self._cmd_ping,
+            "!ping": lambda sender, arg: f"pong from {self.name}",
         }
 
-        self._load_seen_senders()
-        if cfg.get("persistent_cache", True):
-            self._load_disk_cache()
+    @property
+    def name(self) -> str:
+        return self.cfg["node_name"]
 
-        self.memory: ConversationMemory | None = None
-        if cfg.get("memory_max_turns", 0) > 0:
-            self.memory = ConversationMemory(cfg)
-            log.info(
-                f"conversation memory enabled "
-                f"(max {self.memory.max_turns} turns, ttl {self.memory.ttl}s)"
-            )
+    @property
+    def tree(self) -> Tree:
+        return self._index.tree
 
-        self.board: Board | None = None
-        if cfg.get("board_enabled", False):
-            self.board = Board(cfg)
-            log.info(
-                f"board enabled "
-                f"(max {self.board.max_posts} posts, ttl {self.board.post_ttl}s)"
-            )
+    @property
+    def index(self) -> Index:
+        return self._index
 
-    # --- Classification ---
+    def _library_changed(self, tree: Tree) -> None:
+        index = Index(tree, self.vectors)
+        with self._lock:
+            self._index = index
+            self._cache.clear()
 
-    def classify(self, text: str) -> str:
-        """Return 'empty', 'command', 'gossip', or 'query'."""
+    # ─────────────────── messages answered at once ────────────────────────
+
+    def is_gossip(self, text: str) -> bool:
+        return text.startswith("DEL-FI:")
+
+    def quick(self, sender: str, text: str) -> list[str] | None:
+        """Everything that needs no model. None means: this is a question."""
         text = text.strip()
         if not text:
-            return "empty"
-        if text.startswith("!"):
-            return "command"
-        if text.startswith("DEL-FI:"):
-            return "gossip"
-        return "query"
-
-    def busy_message(self, position: int) -> str:
-        name = self.cfg["node_name"]
-        if position <= 1:
-            return f"{name}: Working on another question, yours is next."
-        return f"{name}: {position} questions ahead of yours, hang tight."
-
-    # --- Main entry points ---
-
-    def route(self, sender_id: str, text: str) -> str | None:
-        """Route a message and return the first message to send, or None."""
-        return self._route(sender_id, text)[0]
-
-    def route_multi(self, sender_id: str, text: str) -> list[str] | None:
-        """Route and return up to auto_send_chunks messages, in send order.
-
-        Extra chunks only ever come from a !more buffer created by this
-        call, never from an older answer still sitting in the buffer.
-        """
-        first, buf = self._route(sender_id, text)
-        if first is None:
-            return None
-
-        n_auto = self.cfg.get("auto_send_chunks", AUTO_SEND_CHUNKS)
-        if buf is None or n_auto <= 1:
-            return [first]
-
-        auto_msgs = [first[: -len(MORE_TAG)] if first.endswith(MORE_TAG) else first]
+            return []
+        if self.is_gossip(text):
+            self.gossip_dir.receive(sender, text)
+            return []
         with self._lock:
-            while len(auto_msgs) < n_auto:
-                chunk = buf.next_chunk()
-                if chunk is None:
-                    break
-                is_last_slot = len(auto_msgs) == n_auto - 1
-                if not is_last_slot and chunk.endswith(MORE_TAG):
-                    chunk = chunk[: -len(MORE_TAG)].rstrip()
-                auto_msgs.append(chunk)
-        return auto_msgs
-
-    def prepare_retry(self, sender_id: str) -> str | None:
-        """Evict the cached answer to the sender's last question and return
-        that question, or None if they have not asked one."""
-        with self._lock:
-            last = self._last_query.get(sender_id)
-            if last is None:
-                return None
-            if self._response_cache.pop(self._cache_key(last), None) is not None:
-                self._cache_dirty = True
-                log.info(f"cache evicted for retry: {last[:40]}")
-        return last
-
-    def _route(self, sender_id: str, text: str) -> tuple[str | None, MoreBuffer | None]:
-        """Return (first message, !more buffer created by this call or None)."""
-        text = text.strip()
-        if not text:
-            return None, None
-
-        self._clean_expired_buffers()
-
-        if text.startswith("!"):
-            return self._route_command(sender_id, text)
-
-        if text.startswith("DEL-FI:"):
-            self.gossip_dir.receive(sender_id, text)
-            return None, None
-
-        response, provenance = self._handle_query(sender_id, text)
-        return self._finalize(sender_id, response, provenance)
-
-    def _enforce_limit(self, text: str | None) -> str | None:
-        if text is None:
+            reply = self._quick(sender, self.sessions.get(sender), text)
+        if reply is None:
             return None
-        max_bytes = self.cfg["max_response_bytes"]
-        if byte_len(text) <= max_bytes:
-            return text
-        return truncate_at_sentence(text, max_bytes)
+        self._mark_seen(sender)
+        return [self._fit(r) for r in reply]
 
-    # --- Command dispatch ---
+    def _quick(self, sender: str, s: Session, text: str) -> list[str] | None:
+        word = " ".join(text.lower().split()).rstrip(".!") if text != "?" else text
+        number = re.fullmatch(r"[#!]?(\d{1,3})\)?", word)
 
-    def _route_command(
-        self, sender_id: str, text: str
-    ) -> tuple[str | None, MoreBuffer | None]:
-        parts = text.split(None, 1)
-        cmd = parts[0].lower()
-        arg = parts[1] if len(parts) > 1 else ""
+        if text.startswith("!") and not number and word not in _MORE | _TOP | _HELP:
+            return self._command(sender, s, text)
+        if word in _BACK:
+            return self._go_back(s)
+        if number:
+            return self._pick(sender, s, int(number[1]))
+        if word in _MORE:
+            return self._more(sender, s)
+        if word in _TOP:
+            return self._show(sender, s, self.tree.root)
+        if word in _HELP:
+            return [self._help()]
+        if word in ("yes", "yes please", "yeah", "yep", "sure", "please") and s.view == "answer" and s.choices:
+            return self._pick(sender, s, 1)
 
-        if cmd == "!more":
-            return self._enforce_limit(self._cmd_more(sender_id, arg)), None
-        if cmd == "!retry":
-            return self._cmd_retry(sender_id, arg)
+        plain = re.sub(r"[^\w' ]", "", word).strip()
+        if _GREETING.match(plain) or not plain:
+            hello = f"Hi, this is {self.name}." if sender not in self._seen else f"Hi! {self.name} here."
+            return self._show(sender, s, self.tree.root, hello + " Pick a number or ask me anything:")
+        for pattern, replies in _SMALL_TALK:
+            if pattern.match(plain):
+                return [random.choice(replies)]
+        if _WHO.match(plain):
+            return [self._about()]
 
-        handler = self._commands.get(cmd)
+        if self.facts and self.facts.has_facts():
+            reading = self.facts.lookup(text)
+            if reading is not None:
+                self._questions += 1
+                return self._text(s, reading)
+        return self._jump(sender, s, text)
+
+    # --- Moving around ---
+
+    def _here(self, s: Session) -> Node:
+        """The open menu or page; the top menu if it is gone."""
+        return self.tree.get(s.place) or self.tree.root
+
+    def _show(self, sender: str, s: Session, node: Node, intro: str = "", start: int = 0) -> list[str]:
+        """Open a menu or a page."""
+        if node.children or node.parent is None:
+            if not node.children:
+                return [self._empty()]
+            screen, following = menu_screen(node, start, self.limit, intro)
+            s.place, s.part, s.view = node.id, following, "menu"
+            s.choices = [c.id for c in node.children]
+            s.rest, s.talk = [], None
+            return [screen]
+        parts = page_parts(node, self.limit)
+        s.place, s.part, s.view = node.id, 0, "page"
+        s.choices, s.rest, s.talk = [], parts[1:], None
+        self._ahead = (sender, node.id)
+        n = max(1, self.cfg.get("auto_send_chunks", 1))
+        s.rest = parts[n:]
+        return parts[:n]
+
+    def _pick(self, sender: str, s: Session, n: int) -> list[str]:
+        if s.view == "new":
+            # They're answering a menu from long ago; show the current one.
+            return self._show(sender, s, self.tree.root)
+        if 1 <= n <= len(s.choices):
+            node = self.tree.get(s.choices[n - 1])
+            if node is None:
+                return self._show(sender, s, self.tree.root, "That page has changed. Here's the menu:")
+            return self._show(sender, s, node)
+        if s.choices:
+            return [f"Pick 1 to {len(s.choices)}, or ask a question. 0 goes back."]
+        return ["Nothing to pick here. Ask a question, or 0 goes back."]
+
+    def _go_back(self, s: Session) -> list[str]:
+        here = self._here(s)
+        if s.view == "text":                      # a command's output: back to where they were
+            target = here
+        elif s.view == "answer" and here.children:
+            target = here
+        else:
+            target = here.parent or here
+        return self._show("", s, target)
+
+    def _more(self, sender: str, s: Session) -> list[str]:
+        if s.rest:
+            return [s.rest.pop(0)]
+        here = self._here(s)
+        if s.view == "menu" and s.part:
+            return self._show(sender, s, here, start=s.part)
+        return ["That's all of it. 0 goes back."]
+
+    def _jump(self, sender: str, s: Session, text: str) -> list[str] | None:
+        """Open what they named. None when it reads like a question."""
+        words = _GO.sub("", " ".join(text.lower().split())).strip(" .!")
+        if "?" in text or len(words.split()) > 5 or _ASKS.match(words):
+            return None
+        found = find_by_name(self.tree, words)
+        here = s.place
+        found = [n for n in found if n.id != here] or found
+        if not found:
+            return None
+        if len(found) == 1:
+            return self._show(sender, s, found[0])
+        screen, count = choice_screen("Which one?", found, self.limit)
+        s.choices, s.view, s.rest = [n.id for n in found[:count]], "answer", []
+        return [screen]
+
+    # --- Fixed texts ---
+
+    def _help(self) -> str:
+        extra = " !board !post" if self.board else ""
+        data = " !data" if self.facts and self.facts.has_facts() else ""
+        return (
+            "Send a number to open it, 0 to go back, M for more. "
+            "Or type a topic's name, or ask a question in plain words.\n"
+            f"Also: menu !status !forget !retry{extra}{data}"
+        )
+
+    def _about(self) -> str:
+        pages = len(self.tree.pages)
+        talk = "read them by number or ask me about them" if self.engine.available else "read them by number"
+        return f"I'm {self.name}, a small offline library with {pages} pages. You can {talk}. 0 = menu."
+
+    def _empty(self) -> str:
+        return f"{self.name} has nothing to read yet. The owner still has to add documents."
+
+    # --- Commands ---
+
+    def _command(self, sender: str, s: Session, text: str) -> list[str] | None:
+        name, _, arg = text.partition(" ")
+        name = name.lower()
+        if name == "!retry":
+            if s.last_question:
+                return None                      # a question: see question_text()
+            return ["Nothing to retry yet. Ask me something first."]
+        handler = self._commands.get(name)
         if handler is None:
-            return self._enforce_limit(f"Unknown command: {cmd[:24]}. Try !help"), None
-        return self._paginate(sender_id, handler(sender_id, arg))
+            return [f"I don't know {name[:20]}. Send ? for help."]
+        return self._text(s, handler(sender, arg.strip()))
 
-    def _cmd_help(self, sender_id: str, arg: str) -> str:
-        name = self.cfg["node_name"]
-        pages = self.wiki.page_count
-        return (
-            f"{name} · AI oracle · {pages} wiki pages\n"
-            f"Ask anything in plain text.\n"
-            f"!topics !status !board !post !unpost\n"
-            f"!more !retry !forget !ping !peers !data"
-        )
+    def _text(self, s: Session, text: str) -> list[str]:
+        """Plain output, cut into messages with M for the rest."""
+        if byte_len(text) <= self.limit:
+            parts = [text]
+        else:
+            parts = pack(text, self.limit - byte_len("\nM more"))
+            parts = [f"{p}\nM more" for p in parts[:-1]] + parts[-1:]
+        s.rest, s.view, s.choices = parts[1:], "text", []
+        return parts[:1]
 
-    def _cmd_topics(self, sender_id: str, arg: str) -> str:
-        topics = self.wiki.get_topics()
-        if not topics:
-            return (
-                "No wiki pages loaded. Run: python main.py --build-wiki"
-            )
-        return "Topics: " + ", ".join(topics)
+    def _cmd_status(self, sender: str, arg: str) -> str:
+        up = int(time.time() - self._started)
+        uptime = f"{up // 86400}d {up % 86400 // 3600}h" if up >= 86400 else f"{up // 3600}h {up % 3600 // 60}m"
+        chat = self.engine.model if self.engine.available else "off"
+        search = "words+meaning" if self.vectors.embedder.available else "words"
+        lines = [f"{self.name} up {uptime}", f"{len(self.tree.pages)} pages, {self._questions} questions",
+                 f"chat: {chat}", f"search: {search}"]
+        if self.gossip_dir.enabled:
+            lines.append(f"other nodes: {self.gossip_dir.peer_count}")
+        return "\n".join(lines)
 
-    def _cmd_status(self, sender_id: str, arg: str) -> str:
-        name = self.cfg["node_name"]
-        model = self.cfg["model"]
-        pages = self.wiki.page_count
-        uptime = self._format_uptime()
-        ollama_ok = "+" if self.wiki.available else "-"
-        rag_ok = "+" if self.wiki.rag_available else "-"
-        peers = self.gossip_dir.peer_count
-        with self._lock:
-            queries = self._query_count
-        return (
-            f"{name} up {uptime} · {model}\n"
-            f"{pages} wiki pages · {queries} queries\n"
-            f"ollama:{ollama_ok} rag:{rag_ok} peers:{peers}"
-        )
+    def _cmd_board(self, sender: str, arg: str) -> str:
+        return self.board.read(arg) if self.board else "There's no message board on this node."
 
-    def _cmd_board(self, sender_id: str, arg: str) -> str:
-        if not self.board:
-            return "The board is not enabled on this node."
-        return self.board.read(arg)
+    def _cmd_post(self, sender: str, arg: str) -> str:
+        return self.board.post(sender, arg) if self.board else "There's no message board on this node."
 
-    def _cmd_post(self, sender_id: str, arg: str) -> str:
-        if not self.board:
-            return "The board is not enabled on this node."
-        return self.board.post(sender_id, arg)
+    def _cmd_unpost(self, sender: str, arg: str) -> str:
+        return self.board.clear(sender) if self.board else "There's no message board on this node."
 
-    def _cmd_unpost(self, sender_id: str, arg: str) -> str:
-        if not self.board:
-            return "The board is not enabled on this node."
-        return self.board.clear(sender_id)
+    def _cmd_forget(self, sender: str, arg: str) -> str:
+        self.sessions.forget(sender)
+        return "Done, I've forgotten our conversation."
 
-    def _cmd_more(self, sender_id: str, arg: str) -> str:
-        with self._lock:
-            buf = self._more_buffers.get(sender_id)
-            if not buf or buf.expired:
-                return "No pending response. Send a question first."
-            buf.timestamp = time.time()  # expiry counts from last activity
-
-            if arg.strip().isdigit():
-                n = int(arg.strip())
-                chunk = buf.get_chunk(n)
-                if chunk:
-                    return chunk
-                return f"No chunk {n}. Response has {buf.total_chunks} parts."
-
-            chunk = buf.next_chunk()
-            if chunk:
-                return chunk
-            return "End of response. No more chunks."
-
-    def _cmd_retry(
-        self, sender_id: str, arg: str
-    ) -> tuple[str | None, MoreBuffer | None]:
-        # The daemon's Dispatcher intercepts !retry and runs it on the query
-        # worker; this inline path serves the GUI simulator and tests.
-        last = self.prepare_retry(sender_id)
-        if last is None:
-            return "No previous query to retry. Ask a question first.", None
-        response, provenance = self._handle_query(sender_id, last)
-        return self._finalize(sender_id, response, provenance)
-
-    def _cmd_forget(self, sender_id: str, arg: str) -> str:
-        if not self.memory:
-            return "Conversation memory is not enabled on this node."
-        self.memory.clear(sender_id)
-        return "Memory cleared. I won't remember our previous conversation."
-
-    def _cmd_peers(self, sender_id: str, arg: str) -> str:
+    def _cmd_peers(self, sender: str, arg: str) -> str:
         if not self.gossip_dir.enabled:
-            return "Gossip is off on this node, so it doesn't track other Del-Fi nodes."
+            return "This node doesn't look for other Del-Fi nodes."
         peers = self.gossip_dir.list_peers()
         if not peers:
             return "No other Del-Fi nodes seen yet."
-        lines = []
-        for p in peers:
-            topics = ", ".join(p.get("topics", [])[:4])
-            lines.append(f"{p['node_name']} ({p.get('node_id', '?')}): {topics}")
-        return "\n".join(lines)
+        return "\n".join(
+            f"{p['node_name']} ({p.get('node_id', '?')}): {', '.join(p.get('topics', [])[:4])}" for p in peers)
 
-    def _cmd_data(self, sender_id: str, arg: str) -> str:
+    def _cmd_data(self, sender: str, arg: str) -> str:
         if not self.facts or not self.facts.has_facts():
-            return (
-                "No sensor data yet. Operators: write cache/sensor_feed.json "
-                "(see examples/sensor_feed.example.json)."
-            )
+            return "No live readings on this node."
         return self.facts.format_snapshot()
 
-    def _cmd_ping(self, sender_id: str, arg: str) -> str:
-        return f"pong from {self.cfg['node_name']}"
+    # ─────────────────────────── questions ────────────────────────────────
 
-    # --- Query pipeline ---
-
-    def _handle_query(self, sender_id: str, text: str) -> tuple[str, str | None]:
-        """Answer a question. Returns (response text, provenance or None)."""
+    def question_text(self, sender: str, text: str) -> str:
+        """The question to ask: for !retry, the last one."""
         with self._lock:
-            self._query_count += 1
-            self._last_query[sender_id] = text
-            first_contact = sender_id not in self._seen_senders
+            s = self.sessions.get(sender)
+            if text.strip().lower().startswith("!retry"):
+                return s.last_question
+            s.last_question = text.strip()
+        return text.strip()
 
-        name = self.cfg["node_name"]
+    def answer(self, sender: str, text: str) -> list[str]:
+        """Answer a question. Runs on the worker; may take a while."""
+        self.last_reply = None
+        retry = text.strip().lower().startswith("!retry")
+        question = self.question_text(sender, text)
+        with self._lock:
+            s = self.sessions.get(sender)
+            here = self._here(s)
+            page = here if here.text and s.view in ("page", "answer", "text") else None
+            menu = here if here.children and here.parent and s.view in ("menu", "answer") else None
+            talk, index = s.talk, self._index
+            first_time = sender not in self._seen
+            self._questions += 1
+        page_id = page.id if page else ""
+        fresh = talk is None or not talk.last[0]
+        key = (page_id or (menu.id if menu else ""), " ".join(re.sub(r"[^\w ]", "", question.lower()).split()))
+        board = self.board.format_for_context(question) if self.board else ""
+        if retry:
+            self._cache.pop(key, None)
 
-        # Welcome greeting for first-time senders
-        if first_contact and self._is_greeting(text):
-            self._mark_seen(sender_id)
-            pages = self.wiki.page_count
-            return (
-                f"Hi from {name}. I answer questions using local docs.\n"
-                f"{pages} wiki pages loaded. Try !help or !topics."
-            ), None
-
-        # Tier 0: FactStore (sensor / measurement queries, no LLM)
-        # Bypasses the response cache — freshness is the whole point.
-        if self.facts and self.facts.has_facts():
-            fact_response = self.facts.lookup(text)
-            if fact_response is not None:
-                log.info("tier0: fact match")
-                return fact_response, None
-
-        history = self.memory.format_for_prompt(sender_id) if self.memory else ""
-
-        # Response cache. Only for questions asked without conversation
-        # history: an answer shaped by one sender's history must never be
-        # served to another sender.
-        if not history:
-            cached = self._check_cache(text)
-            if cached:
-                log.info("cache hit")
-                answer, provenance = cached
-                if self.memory:
-                    self.memory.add_turn(sender_id, text, answer)
-                return answer, provenance
-
-        if not self.wiki.available:
-            return self._llm_down_reply(), None
-
-        board_ctx = self.board.format_for_context(query=text) if self.board else ""
-
-        # Tier 1: WikiEngine (BM25 + LLM)
-        try:
-            answer, had_context = self.wiki.query(
-                text, history=history, board_context=board_ctx
-            )
-        except LLMError as e:
-            return self._llm_error_reply(e), None
-
-        provenance: str | None = None
-        if not had_context:
-            # Tier 2: PeerCache — a trusted peer's answer, labelled as such.
-            peer_result = self.peer_cache.lookup(text)
-            if not peer_result:
-                # Tier 3: GossipDirectory (referral only), then fallback.
-                referral = self.gossip_dir.referral(text)
-                if referral:
-                    return referral, None
-                return self._fallback(text), None
-            provenance = peer_result["peer_name"]
-            answer = peer_result["response"]
-            log.info(f"tier2: peer match from {provenance}")
-
-        if not history:
-            self._cache_response(text, answer, provenance)
-        if self.memory:
-            self.memory.add_turn(sender_id, text, answer)
-        return answer, provenance
-
-    def _fallback(self, text: str) -> str:
-        fallback = self.cfg.get("fallback_message", "")
-        if fallback:
-            return fallback
-        return self.wiki.suggest(text) or (
-            f"{self.cfg['node_name']}: I don't have docs on that. "
-            f"Try !topics to see what I know."
-        )
-
-    def _llm_down_reply(self) -> str:
-        return (
-            f"{self.cfg['node_name']}: My language model isn't reachable right "
-            f"now. Commands still work — try again in a few minutes."
-        )
-
-    def _llm_error_reply(self, err: LLMError) -> str:
-        if err.kind == "unavailable":
-            return self._llm_down_reply()
-        if err.kind == "timeout":
-            return (
-                f"{self.cfg['node_name']}: That took too long to answer. "
-                f"Try a shorter question, or !retry in a minute."
-            )
-        return f"{self.cfg['node_name']}: I hit an error answering that. Try again later."
-
-    def _finalize(
-        self, sender_id: str, text: str, provenance: str | None = None
-    ) -> tuple[str, MoreBuffer | None]:
-        """Format an answer for the radio and reset the sender's !more buffer."""
-        max_bytes = self.cfg["max_response_bytes"]
-        first_msg, all_chunks, is_truncated = format_response(
-            text, max_bytes=max_bytes, provenance=provenance
-        )
-
-        if is_truncated:
-            buf = MoreBuffer(all_chunks, time.time())
+        with self._lock:
+            cached = self._cache.get(key) if fresh and not board else None
+        if cached:
+            body, ids, found = cached
+            pages = [n for n in (index.tree.get(i) for i in ids) if n]
+        else:
+            hits = self.asker.find(index, question, talk, page, menu)
             with self._lock:
-                self._more_buffers[sender_id] = buf
-            return first_msg, buf
+                self._searching[sender] = hits
+            try:
+                body, pages, found, talk = self._think(question, hits, talk, page, index, board)
+            finally:
+                with self._lock:
+                    self._searching.pop(sender, None)
+            if fresh and found and not board and self.engine.available:
+                with self._lock:
+                    self._cache[key] = (body, tuple(n.id for n in pages), found)
+                    while len(self._cache) > MAX_CACHED_ANSWERS:
+                        self._cache.popitem(last=False)
+        return self._send_answer(sender, body, pages[:SEE_PAGES], found, talk, page_id, first_time)
 
-        with self._lock:
-            # A new answer supersedes any unfinished one.
-            self._more_buffers.pop(sender_id, None)
-            first_contact = sender_id not in self._seen_senders
-        if first_contact:
-            text = self.cfg.get("welcome_footer") or (
-                f"Del-Fi oracle · {self.wiki.page_count} pages · !help !topics"
-            )
-            footer = f"\n---\n{text}"
-            if byte_len(first_msg + footer) <= max_bytes:
-                first_msg += footer
-                self._mark_seen(sender_id)
-        return first_msg, None
+    def _think(self, question, hits, talk, page, index, board):
+        """(answer, pages to offer, found, talk) from the model or, without
+        one, straight from the best page."""
+        nodes = [h.node for h in hits if not page or h.node.id != page.id]
+        if not hits and not page and not talk and not board:
+            return self._elsewhere(question), [], False, talk
+        if self.engine.available:
+            try:
+                a = self.asker.ask(question, hits, talk, page, self._for_model(page), board)
+                self.last_reply = a.reply
+                log.info("  " + describe(a.reply))
+                if a.found:
+                    return a.text, a.pages, True, a.talk
+                elsewhere = self._elsewhere(question, "")
+                return elsewhere or a.text or "I don't have that here.", a.pages, False, a.talk
+            except LLMError as e:
+                log.warning(f"no answer from the model ({e.kind}): {e}")
+        if hits and (hits[0].shared > 0.5 or hits[0].likeness >= 0.55):
+            best = hits[0]
+            follow = Talk(talk.page_id if talk else "", last=(question, ""), subject=best.node.title)
+            head = f"From {best.node.label}: "
+            text = quote(best.text, question, self.limit - 50 - byte_len(head))
+            return head + text, [h.node for h in hits], True, follow
+        return self._elsewhere(question), nodes, False, talk
 
-    def _paginate(
-        self, sender_id: str, text: str | None
-    ) -> tuple[str | None, MoreBuffer | None]:
-        """Chunk command output. Short output leaves any pending answer's
-        !more buffer alone; long output replaces it."""
-        if text is None:
-            return None, None
-        first, chunks, is_truncated = paginate(text, self.cfg["max_response_bytes"])
-        if not is_truncated:
-            return first, None
-        buf = MoreBuffer(chunks, time.time())
+    @staticmethod
+    def _for_model(page: Node | None) -> str:
+        return page.text[:PAGE_CHARS_FOR_MODEL] if page else ""
+
+    def _elsewhere(self, question: str, default: str | None = None) -> str:
+        """Not on this node: what a trusted peer said, or who might know."""
+        peer = self.peer_cache.lookup(question)
+        if peer:
+            return f"[via {peer['peer_name']}] {peer['response']}"
+        referral = self.gossip_dir.referral(question)
+        if referral:
+            return referral
+        if default is not None:
+            return default
+        return self.cfg.get("fallback_message") or "I don't have anything on that. Send 0 to see what's here."
+
+    def _send_answer(self, sender, body, pages, found, talk, page_id, first_time) -> list[str]:
+        parts, offered = answer_parts(body, pages, self.limit, "See" if found else "Closest")
+        if first_time and byte_len(parts[-1]) + 11 <= self.limit:
+            parts[-1] += "\n0 for menu"
         with self._lock:
-            self._more_buffers[sender_id] = buf
-        return first, buf
+            s = self.sessions.get(sender)
+            s.choices, s.view = [n.id for n in pages[:offered]], "answer"
+            s.rest = parts[1:]
+            here = self._here(s)
+            if (here.id if here.text else "") == page_id:   # they haven't moved on meanwhile
+                s.talk = talk
+        self._mark_seen(sender)
+        return [self._fit(parts[0])]
+
+    def notice(self, sender: str, waiting: int = 0) -> str:
+        """Sent when an answer is taking long, with the pages already found."""
+        head = "Looking that up, one moment."
+        if waiting:
+            head = f"{waiting} question{'s' if waiting > 1 else ''} ahead of yours, hang on."
+        with self._lock:
+            pages = [h.node for h in self._searching.get(sender, [])][:SEE_PAGES]
+            parts, offered = answer_parts(head, pages, self.limit, "Meanwhile")
+            if offered:
+                s = self.sessions.get(sender)
+                s.choices, s.view = [n.id for n in pages[:offered]], "answer"
+        return self._fit(parts[0])
+
+    def respond(self, sender: str, text: str) -> list[str]:
+        """quick() or answer(): for the browser preview, tests and scripts."""
+        reply = self.quick(sender, text)
+        return self.answer(sender, text) if reply is None else reply
+
+    # ─────────────────────────── background ───────────────────────────────
+
+    def prepare_next(self) -> bool:
+        """Have the model read the page someone just opened. Called by the
+        worker when no question is waiting. True if there was work."""
+        with self._lock:
+            ahead, self._ahead = self._ahead, None
+        if ahead is None or not self.engine.available or not self.cfg.get("read_ahead", True):
+            return False
+        sender, page_id = ahead
+        page = self.tree.get(page_id)
+        if page is None or not page.text or not sender:
+            return False
+        try:
+            talk = self.asker.open_page(page, self._for_model(page))
+        except LLMError as e:
+            log.debug(f"could not read ahead: {e}")
+            return False
+        with self._lock:
+            s = self.sessions.get(sender)
+            if s.place == page_id and s.talk is None:
+                s.talk = talk
+        return True
 
     # --- Helpers ---
 
-    def _is_greeting(self, text: str) -> bool:
-        return text.lower().strip().rstrip("!.,?") in GREETINGS
+    def _fit(self, text: str) -> str:
+        if byte_len(text) <= self.limit:
+            return text
+        return paginate(text, self.limit)[0]
 
-    @staticmethod
-    def _cache_key(query: str) -> str:
-        """Normalise a question so trivial variants share a cache entry."""
-        return " ".join(query.lower().split()).strip(" ?!.,;:")
-
-    def _check_cache(self, query: str) -> tuple[str, str | None] | None:
-        key = self._cache_key(query)
+    def _mark_seen(self, sender: str) -> None:
         with self._lock:
-            entry = self._response_cache.get(key)
-            if entry is None:
-                return None
-            response, provenance, ts = entry
-            if time.time() - ts < self.cfg["response_cache_ttl"]:
-                return response, provenance
-            del self._response_cache[key]
-            self._cache_dirty = True
-        return None
-
-    def _cache_response(self, query: str, response: str, provenance: str | None = None):
-        key = self._cache_key(query)
-        now = time.time()
-        with self._lock:
-            self._response_cache[key] = (response, provenance, now)
-            self._cache_dirty = True
-            if len(self._response_cache) > MAX_CACHE_ENTRIES:
-                ttl = self.cfg["response_cache_ttl"]
-                live = sorted(
-                    (item for item in self._response_cache.items() if now - item[1][2] < ttl),
-                    key=lambda item: item[1][2],
-                )
-                self._response_cache = dict(live[-MAX_CACHE_ENTRIES:])
-
-    def flush_cache(self):
-        """Write the response cache to disk if dirty. Called periodically."""
-        if not self.cfg.get("persistent_cache", True):
-            return
-        with self._io_lock:
-            with self._lock:
-                if not self._cache_dirty:
-                    return
-                data = {
-                    k: {"response": r, "provenance": p, "ts": t}
-                    for k, (r, p, t) in self._response_cache.items()
-                }
-                self._cache_dirty = False
-            if not write_atomic(self._cache_file, json.dumps(data)):
-                with self._lock:
-                    self._cache_dirty = True
-
-    def _load_disk_cache(self):
-        try:
-            if not os.path.exists(self._cache_file):
+            if not sender or sender in self._seen:
                 return
-            with open(self._cache_file) as f:
-                data = json.load(f)
-            now = time.time()
-            ttl = self.cfg["response_cache_ttl"]
-            for key, entry in data.items():
-                try:
-                    ts = float(entry["ts"])
-                    if now - ts < ttl:
-                        self._response_cache[key] = (
-                            str(entry["response"]), entry.get("provenance"), ts
-                        )
-                except (KeyError, TypeError, ValueError):
-                    continue
-            if self._response_cache:
-                log.info(f"loaded {len(self._response_cache)} cached responses from disk")
-        except Exception as e:
-            log.warning(f"could not load response cache: {e}")
-
-    def _mark_seen(self, sender_id: str):
-        with self._lock:
-            if sender_id in self._seen_senders:
-                return
-            self._seen_senders.add(sender_id)
+            self._seen.add(sender)
+            snapshot = sorted(self._seen)
         with self._io_lock:
-            with self._lock:
-                snapshot = sorted(self._seen_senders)
-            write_atomic(self.cfg["_seen_senders_file"], "".join(s + "\n" for s in snapshot))
+            write_atomic(self.cfg["_seen_senders_file"], "".join(x + "\n" for x in snapshot))
 
-    def _load_seen_senders(self):
-        path = self.cfg["_seen_senders_file"]
+    def _load_seen(self) -> None:
         try:
-            if os.path.exists(path):
-                with open(path) as f:
-                    self._seen_senders = {line.strip() for line in f if line.strip()}
-        except Exception as e:
+            with open(self.cfg["_seen_senders_file"], encoding="utf-8") as f:
+                self._seen = {line.strip() for line in f if line.strip()}
+        except FileNotFoundError:
+            pass
+        except OSError as e:
             log.warning(f"could not load seen senders: {e}")
 
-    def _clean_expired_buffers(self):
-        with self._lock:
-            expired = [k for k, v in self._more_buffers.items() if v.expired]
-            for k in expired:
-                del self._more_buffers[k]
 
-    def _format_uptime(self) -> str:
-        elapsed = int(time.time() - self._start_time)
-        days = elapsed // 86400
-        hours = (elapsed % 86400) // 3600
-        if days > 0:
-            return f"{days}d {hours}h"
-        minutes = (elapsed % 3600) // 60
-        return f"{hours}h {minutes}m"
-
+def describe(r: Reply) -> str:
+    """'answered in 4.1s: read 52 of 410 tokens at 98/s, wrote 24 at 9/s'."""
+    text = f"answered in {r.total_s:.1f}s"
+    if r.prompt_tokens:
+        fresh = r.prompt_tokens - (r.cached_tokens or 0)
+        text += f": read {fresh} of {r.prompt_tokens} tokens"
+        if r.prompt_s and fresh:
+            text += f" at {fresh / r.prompt_s:.0f}/s"
+    if r.output_tokens:
+        text += f", wrote {r.output_tokens}"
+        if r.output_s:
+            text += f" at {r.output_tokens / r.output_s:.0f}/s"
+    return text

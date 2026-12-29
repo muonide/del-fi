@@ -39,8 +39,8 @@ class SimulatorAdapter(MeshAdapter):
         node = self.cfg["node_name"]
         print(f"\n  Del-Fi Text Chat — {node} (simulator)")
         print("  ─────────────────────────────────────────────")
-        print("  Type a message, or !nodeID> message to set sender")
-        print("  Commands start with ! (e.g. !help, !topics)\n")
+        print("  Say hi, then pick numbers or ask questions, as you would by radio.")
+        print("  !nodeID> message   writes as someone else; ? shows help\n")
 
         while self._should_run:
             try:
