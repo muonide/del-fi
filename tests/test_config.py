@@ -24,8 +24,8 @@ class TestValidConfig(unittest.TestCase):
         cfg = load_config(path)
         self.assertEqual(cfg["node_name"], "TEST-1")
         self.assertEqual(cfg["model"], "qwen3:4b")
-        self.assertEqual(cfg["max_response_bytes"], 230)
-        self.assertEqual(cfg["rate_limit_seconds"], 30)
+        self.assertEqual(cfg["max_response_bytes"], 200)
+        self.assertEqual(cfg["rate_limit_seconds"], 10)
         self.assertEqual(cfg["radio_connection"], "serial")
 
     def test_all_fields(self):
@@ -38,9 +38,8 @@ max_response_bytes: 200
 radio_connection: tcp
 radio_port: "192.168.1.100:4403"
 rate_limit_seconds: 30
-response_cache_ttl: 600
 embedding_model: "nomic-embed-text"
-ollama_timeout: 60
+model_timeout: 60
 log_level: debug
 """
         path = _write_config(self.tmpdir, content)
@@ -143,24 +142,6 @@ class TestMeshProtocol(unittest.TestCase):
             load_config(path)
 
 
-class TestWikiConfig(unittest.TestCase):
-    def setUp(self):
-        self.tmpdir = tempfile.mkdtemp(prefix="delfi-cfgtest-")
-
-    def test_wiki_defaults_present(self):
-        path = _write_config(self.tmpdir, 'node_name: "T"\nmodel: "m"\n')
-        cfg = load_config(path)
-        self.assertIn("wiki_folder", cfg)
-        self.assertFalse(cfg.get("wiki_rebuild_on_start", True))
-        self.assertEqual(cfg.get("wiki_stale_after_days", 30), 30)
-
-    def test_wiki_builder_model_override(self):
-        content = 'node_name: "T"\nmodel: "gemma3:1b"\nwiki_builder_model: "qwen2.5:7b"\n'
-        path = _write_config(self.tmpdir, content)
-        cfg = load_config(path)
-        self.assertEqual(cfg["wiki_builder_model"], "qwen2.5:7b")
-
-
 class TestValidationV03(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp(prefix="delfi-cfgtest-")
@@ -181,8 +162,8 @@ class TestValidationV03(unittest.TestCase):
     def test_non_mapping_yaml(self):
         self.assertIn("mapping", self._error("- just\n- a list\n"))
 
-    def test_model_must_be_a_name(self):
-        self.assertIn("model", self._error('node_name: "T"\nmodel: null\n'))
+    def test_null_is_not_a_value(self):
+        self.assertIn("radio_connection", self._error('node_name: "T"\nradio_connection: null\n'))
 
     def test_radio_connection_checked(self):
         self.assertIn("radio_connection", self._error('node_name: "T"\nradio_connection: wifi\n'))
@@ -205,9 +186,8 @@ class TestValidationV03(unittest.TestCase):
         self.assertEqual(cfg["log_file"], os.path.join(os.path.realpath(self.tmpdir), "logs", "delfi.log"))
 
     def test_relative_paths_normalised(self):
-        cfg = self._read('node_name: "T"\nwiki_folder: ./wiki\nknowledge_folder: ./kb/../knowledge\n')
+        cfg = self._read('node_name: "T"\nknowledge_folder: ./kb/../knowledge\n')
         root = os.path.realpath(self.tmpdir)
-        self.assertEqual(cfg["wiki_folder"], os.path.join(root, "wiki"))
         self.assertEqual(cfg["knowledge_folder"], os.path.join(root, "knowledge"))
 
     def test_node_name_coerced_to_string(self):
@@ -288,31 +268,6 @@ class TestParseDuration(unittest.TestCase):
         self.assertIsNone(parse_duration(-5))
 
 
-class TestOracleProfiles(unittest.TestCase):
-    """The default used to be gemma4:4b, which is not an Ollama tag
-    (Gemma 4 ships as gemma4:e2b, e4b, 12b, 26b, 31b)."""
-
-    def setUp(self):
-        self.tmpdir = tempfile.mkdtemp(prefix="delfi-cfgtest-")
-
-    def test_default_model_is_a_real_tag_with_a_profile(self):
-        from del_fi.config import DEFAULTS, ORACLE_PROFILES, _match_profile
-        self.assertEqual(DEFAULTS["model"], "gemma4:e4b")
-        self.assertIs(_match_profile(DEFAULTS["model"]), ORACLE_PROFILES["gemma4:e4b"])
-
-    def test_gemma4_e2b_gets_the_small_model_profile(self):
-        path = _write_config(self.tmpdir, 'node_name: "T"\nmodel: "gemma4:e2b"\n')
-        cfg = load_config(path)
-        self.assertEqual(cfg["max_context_tokens"], 512)
-        self.assertTrue(cfg["small_model_prompt"])
-
-    def test_tag_variants_match_their_profile(self):
-        from del_fi.config import ORACLE_PROFILES, _match_profile
-        self.assertIs(_match_profile("gemma4:e4b-it-qat"), ORACLE_PROFILES["gemma4:e4b"])
-        self.assertIs(_match_profile("GEMMA4:E2B"), ORACLE_PROFILES["gemma4:e2b"])
-        self.assertIsNone(_match_profile("gemma4:26b"))
-
-
 class TestModelSettings(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp(prefix="delfi-cfgtest-")
@@ -321,36 +276,37 @@ class TestModelSettings(unittest.TestCase):
         from del_fi.config import read_config
         return read_config(_write_config(self.tmpdir, text), overrides)
 
-    def test_model_override_gets_its_own_profile(self):
+    def test_model_override(self):
         cfg = self._read('node_name: "T"\nmodel: "gemma4:e4b"\n', {"model": "gemma3:1b"})
         self.assertEqual(cfg["model"], "gemma3:1b")
-        self.assertEqual(cfg["_profile"], "gemma3:1b")
-        self.assertEqual(cfg["max_context_tokens"], 512)
-        self.assertIn("model", cfg["_explicit_keys"])
 
-    def test_unknown_model_waits_for_a_size_profile(self):
-        cfg = self._read('node_name: "T"\nmodel: "qwen3:4b"\nrag_top_k: 3\n')
-        self.assertEqual(cfg["_profile"], "")
-        self.assertEqual(cfg["_explicit_keys"], ["model", "node_name", "rag_top_k"])
+    def test_empty_means_auto(self):
+        cfg = self._read('node_name: "T"\nmodel:\nengine: ""\n')
+        self.assertEqual((cfg["model"], cfg["engine"]), ("auto", "auto"))
 
-    def test_size_profiles(self):
-        from del_fi.config import size_profile
-        self.assertEqual(size_profile(0.75)[0], "small")
-        self.assertEqual(size_profile(2.0)[1]["max_context_tokens"], 512)
-        self.assertEqual(size_profile(4.0)[0], "mid")
-        self.assertEqual(size_profile(8.2)[0], "mid")
-        self.assertEqual(size_profile(14.8)[0], "large")
+    def test_unknown_engine(self):
+        from del_fi.config import ConfigError
+        with self.assertRaisesRegex(ConfigError, "engine must be one of"):
+            self._read('node_name: "T"\nengine: gpt\n')
+
+    def test_old_settings_are_explained_not_fatal(self):
+        with self.assertLogs("del_fi.config", "WARNING") as logs:
+            cfg = self._read('node_name: "T"\nwiki_folder: ./wiki\nollama_timeout: 60\nmax_response_bytes: 230\n')
+        text = "\n".join(logs.output)
+        self.assertIn("no wiki to build", text)
+        self.assertEqual(cfg["model_timeout"], 60)
+        self.assertEqual(cfg["max_response_bytes"], 220)     # what an encrypted message holds
 
     def test_keep_alive_values(self):
         from del_fi.config import ConfigError
-        self.assertEqual(self._read('node_name: "T"\n')["ollama_keep_alive"], -1)
+        self.assertEqual(self._read('node_name: "T"\n')["keep_alive"], -1)
         for good in ("-1", "30m", "1h30m", "300", "0"):
-            cfg = self._read(f'node_name: "T"\nollama_keep_alive: "{good}"\n')
-            self.assertEqual(cfg["ollama_keep_alive"], good)
-        self.assertEqual(self._read('node_name: "T"\nollama_keep_alive: 600\n')["ollama_keep_alive"], 600)
+            cfg = self._read(f'node_name: "T"\nkeep_alive: "{good}"\n')
+            self.assertEqual(cfg["keep_alive"], good)
+        self.assertEqual(self._read('node_name: "T"\nkeep_alive: 600\n')["keep_alive"], 600)
         for bad in ('"forever"', "yes", '""'):
             with self.assertRaises(ConfigError, msg=bad):
-                self._read(f'node_name: "T"\nollama_keep_alive: {bad}\n')
+                self._read(f'node_name: "T"\nkeep_alive: {bad}\n')
 
 
 if __name__ == "__main__":

@@ -7,13 +7,15 @@ import re
 import sqlite3
 import tempfile
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from del_fi.bench import load_script
 from del_fi.config import read_config
 from del_fi.core.facts import FactStore
-from del_fi.core.router import Router
-from tests.test_router import MockGossipDir, MockPeerCache, MockWiki
+from del_fi.library.library import Library
+from tests._support import FakeEngine, make_router
 
 ROOT = Path(__file__).resolve().parent.parent
 DAWN = ROOT / "examples" / "DAWN-CHORUS"
@@ -163,7 +165,6 @@ class TestDawnChorusNode(unittest.TestCase):
         cfg = read_config(self._config_path())
         self.assertEqual(cfg["node_name"], "DAWN-CHORUS")
         self.assertTrue(cfg["board_enabled"])
-        self.assertEqual(cfg["memory_max_turns"], 3)
         self.assertIn("right now", cfg["fact_query_keywords"])
 
     def test_station_questions_use_tier0_and_id_questions_do_not(self):
@@ -180,11 +181,8 @@ class TestDawnChorusNode(unittest.TestCase):
         facts = FactStore(cfg)
         facts._poll_feed_file()
 
-        class Wiki(MockWiki):
-            def query(self, text, peer_ctx="", history="", board_context=""):
-                return "TIER1", True
-
-        router = Router(cfg, Wiki(), MockPeerCache(), MockGossipDir(), fact_store=facts)
+        files = {p.name: p.read_text(encoding="utf-8") for p in (DAWN / "knowledge").glob("*.md")}
+        router = make_router(os.path.join(self.tmpdir, "node"), FakeEngine("TIER1"), files, facts)
         expected = {
             "what's singing right now?": "Singing Now:",
             "any owls tonight?": "Owls Tonight:",
@@ -196,15 +194,17 @@ class TestDawnChorusNode(unittest.TestCase):
             "what owls live at the preserve?": "TIER1",
         }
         for i, (question, marker) in enumerate(expected.items()):
-            reply = " ".join(router.route_multi(f"!a{i:07d}", question))
+            reply = " ".join(router.respond(f"!a{i:07d}", question))
             self.assertIn(marker, reply, question)
             self.assertNotIn("STALE", reply, question)
 
-    def test_bench_questions_load(self):
-        from del_fi.bench import load_questions
-        questions = load_questions(DAWN / "bench-questions.txt")
-        self.assertGreaterEqual(len(questions), 8)
-        self.assertIn("I heard a bird that goes fee-bee", questions)
+    def test_scripted_visits_load(self):
+        visits = load_script(str(DAWN / "conversations.yaml"))
+        messages = [m for v in visits for m in v["messages"]]
+        self.assertGreaterEqual(sum(bool(m.get("expect")) for m in messages), 20)
+        for message in messages:
+            for key in ("expect", "avoid"):
+                re.compile(str(message.get(key, "")))
 
     def test_cross_referenced_files_exist(self):
         docs = list((DAWN / "knowledge").glob("*.md"))
@@ -215,6 +215,32 @@ class TestDawnChorusNode(unittest.TestCase):
         ]:
             for ref in re.findall(r"\b([a-z0-9-]+\.md)\b", text):
                 self.assertIn(ref, names | {"DAWN-CHORUS.md"}, f"missing {ref}")
+
+
+class TestAllExamples(unittest.TestCase):
+    """Every guide's config is accepted without a warning, and every
+    document turns into menus that fit."""
+
+    def test_guides(self):
+        guides = sorted(ROOT.glob("examples/*/*[A-Z].md"))
+        self.assertEqual(len(guides), 4)
+        for guide in guides:
+            text = guide.read_text(encoding="utf-8")
+            block = re.search(r"```yaml\n(.*?node_name:.*?)```", text, re.DOTALL).group(1)
+            with self.subTest(guide.name), tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "config.yaml")
+                Path(path).write_text(block, encoding="utf-8")
+                with self.assertNoLogs("del_fi.config") if hasattr(self, "assertNoLogs") else nullcontext():
+                    read_config(path)
+
+    def test_documents(self):
+        for folder in ("DAWN-CHORUS/knowledge", "NEIGHBORHOOD/knowledge", "RIDGELINE/knowledge", "knowledge-dungeon"):
+            with self.subTest(folder), tempfile.TemporaryDirectory() as tmp:
+                library = Library({"knowledge_folder": str(ROOT / "examples" / folder), "node_name": "X",
+                                   "_menu_file": f"{tmp}/menu.yaml", "_cache_dir": tmp})
+                library.refresh()
+                self.assertGreater(len(library.tree.pages), 20)
+                self.assertEqual([r for r in library.tree.reports if r.error], [])
 
 
 if __name__ == "__main__":

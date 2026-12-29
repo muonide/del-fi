@@ -132,10 +132,10 @@ def pack(text: str, limit: int, first: int | None = None) -> list[str]:
                 if byte_len(current + space + word) > room:
                     close()
                     space = ""
-                    while byte_len(word) > limit:
-                        head = truncate_at_sentence(word, limit) or word[:1]
+                    while byte_len(word) > room:
+                        head = truncate_at_sentence(word, room) or word[:1]
                         pieces.append(head)
-                        word = word[len(head):]
+                        word, room = word[len(head):], limit
                 current += space + word
                 joint = " "
     close()

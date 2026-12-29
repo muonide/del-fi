@@ -33,11 +33,21 @@ class Node:
     def check_models(self) -> None:
         """Notice model servers coming and going, and load the chat model as
         soon as there is one, so the first question doesn't wait for it."""
-        if not self.engine.available and self.engine.check():
+        if not self.engine.available and str(self.cfg.get("engine", "auto")).lower() == "auto":
+            # After a power cut the model server may come up later than Del-Fi.
+            found = create_engine(self.cfg, self.board)
+            if found.available:
+                self.use_engine(found)
+                self.warm_up()
+        elif not self.engine.available and self.engine.check():
             log.info(f"chat model: {self.engine.model} ({self.engine.name})")
             self.warm_up()
         if self.embedder.model and not self.embedder.available:
             self.embedder.check()
+
+    def use_engine(self, engine: Engine) -> None:
+        self.engine = self.router.engine = self.router.asker.engine = engine
+        log.info(f"chat model: {engine.model} ({engine.name})")
 
     def warm_up(self) -> float | None:
         """Load the chat model. Returns the seconds it took, None if it failed."""
@@ -65,8 +75,8 @@ def build_node(cfg: dict) -> Node:
     facts = FactStore(cfg)
     gossip = GossipDirectory(cfg)
     gossip.topics_source = lambda: [n.label for n in library.tree.root.children]
-    gossip.model_source = lambda: engine.model or "none"
     router = Router(cfg, library, engine, embedder, PeerCache(cfg), gossip, facts)
+    gossip.model_source = lambda: router.engine.model or "none"
     return Node(cfg, board, library, engine, embedder, facts, gossip, router)
 
 

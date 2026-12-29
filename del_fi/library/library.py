@@ -479,7 +479,7 @@ def _tidy(node: Node) -> Node:
         only = node.children[0]
         if _BARE_CHAPTER.match(node.title):
             node.title, node.label, node.draft = only.title, only.label, only.draft
-        node.children, node.text = only.children, only.text
+        node.children, node.text, node.source = only.children, only.text, only.source
         for c in node.children:
             c.parent = node
     return node

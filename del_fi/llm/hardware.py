@@ -99,6 +99,6 @@ def choose_model(board: Board) -> Choice:
     if board.ram_gb < E2B_OLLAMA_GB:
         return Choice("", embedding, f"{ram} is too little for Gemma 4 E2B in Ollama, so questions are "
                                      "answered by quoting the best page. LiteRT-LM fits it: see the README.")
-    if not board.pi and board.ram_gb >= 15 and board.cores >= 8 and "arm" not in board.arch:
+    if board.arch in ("x86_64", "amd64") and board.ram_gb >= 15 and board.cores >= 8:
         return Choice("gemma4:e4b", embedding, f"Gemma 4 E4B suits {ram} and {board.cores} cores.")
     return Choice("gemma4:e2b", embedding, f"Gemma 4 E2B suits a board with {ram}.")

@@ -6,42 +6,21 @@ import tempfile
 import time
 import unittest
 
+from del_fi.config import DEFAULTS
 from del_fi.core.facts import FactStore, _age, _age_label
-from del_fi.core.router import Router
-from tests._support import function_suite
+from tests._support import FakeEngine, function_suite, make_router
 
 
 # --- Helpers ---
 
 
 def _make_cfg(tmpdir: str) -> dict:
-    """Minimal config dict with all paths pointing to tmpdir."""
     return {
         "node_name": "TEST-NODE",
-        "model": "test-model:3b",
-        "max_response_bytes": 230,
-        "rate_limit_seconds": 30,
-        "response_cache_ttl": 300,
-        "personality": "Test assistant.",
-        "knowledge_folder": os.path.join(tmpdir, "knowledge"),
-        "_seen_senders_file": os.path.join(tmpdir, "seen-senders.txt"),
-        "_base_dir": tmpdir,
         "_cache_dir": os.path.join(tmpdir, "cache"),
-        "_gossip_dir": os.path.join(tmpdir, "gossip"),
-        "_vectorstore_dir": os.path.join(tmpdir, "vectorstore"),
-        "embedding_model": "nomic-embed-text",
-        "ollama_host": "http://localhost:11434",
-        "ollama_timeout": 120,
-        "persistent_cache": False,
         "fact_feed_file": "",
         "fact_watch_interval_seconds": 30,
-        "time_sensitive_files": ["weather-station.md", "trail-camera-log.md"],
-        "fact_query_keywords": [
-            "temperature", "temp", "humidity", "wind", "pressure",
-            "barometer", "snow", "conditions", "current", "right now", "latest",
-            "camera", "detected", "detection", "spotted", "sighted",
-            "last seen", "cam-1", "cam-2", "cam-3", "cam1", "cam2", "cam3",
-        ],
+        "fact_query_keywords": DEFAULTS["fact_query_keywords"],
     }
 
 
@@ -361,65 +340,23 @@ def test_format_age_days():
 # --- Tier 0 routing tests (via Router) ---
 
 
-class MockWiki:
-    """Minimal mock WikiEngine — tracks query() calls."""
-
-    def __init__(self):
-        self.query_called = False
-
-    @property
-    def available(self):
-        return True
-
-    @property
-    def rag_available(self):
-        return True
-
-    @property
-    def page_count(self):
-        return 3
-
-    def get_topics(self):
-        return ["wildlife-guide", "trail-camera-log", "weather-station"]
-
-    def query(self, text, peer_ctx="", history="", board_context=""):
-        self.query_called = True
-        return "Mock LLM response.", True
-
-    def suggest(self, text):
-        return None
-
-
-class MockPeerCache:
-    def lookup(self, q): return None
-    def store(self, *a, **kw): pass
-
-
-class MockGossipDir:
-    enabled = True
-    peer_count = 0
-    def list_peers(self): return []
-    def receive(self, nid, txt): pass
-    def referral(self, q): return None
-    def announce(self): return ""
-
-
 def _make_router_with_facts(tmpdir: str, facts: dict | None = None) -> tuple:
-    """Create a Router+FactStore pair with pre-loaded facts."""
-    from del_fi.core.router import Router
-    cfg = _make_cfg(tmpdir)
-    wiki = MockWiki()
-    fs = FactStore(cfg)
+    """A router whose model says "Mock LLM response.", with these readings loaded."""
+    engine = FakeEngine("Mock LLM response.")
+    router = make_router(tmpdir, engine, facts=FactStore(_make_cfg(tmpdir)))
     if facts:
-        fs.ingest(facts)
-    router = Router(cfg, wiki, MockPeerCache(), MockGossipDir(), fact_store=fs)
-    return router, wiki, fs
+        router.facts.ingest(facts)
+    return router, engine, router.facts
+
+
+def _say(router, text: str) -> str:
+    return "\n".join(router.respond("sender1", text))
 
 
 def test_tier0_intercepts_temperature_query():
-    """Temperature query hits FactStore directly — no wiki.query() call."""
+    """Temperature query hits FactStore directly — the model is not asked."""
     with tempfile.TemporaryDirectory(prefix="delfi-test-") as tmpdir:
-        router, wiki, _ = _make_router_with_facts(tmpdir, {
+        router, engine, _ = _make_router_with_facts(tmpdir, {
             "temperature_f": {
                 "value": -4.2,
                 "unit": "°F",
@@ -428,16 +365,16 @@ def test_tier0_intercepts_temperature_query():
                 "stale_after_seconds": 3600,
             }
         })
-        response = router.route("sender1", "what is the temperature right now")
+        response = _say(router, "what is the temperature right now")
         assert response is not None
         assert "-4.2" in response
-        assert wiki.query_called is False
+        assert not engine.calls
 
 
 def test_tier0_intercepts_camera_query():
     """Camera detection query hits FactStore directly."""
     with tempfile.TemporaryDirectory(prefix="delfi-test-") as tmpdir:
-        router, wiki, _ = _make_router_with_facts(tmpdir, {
+        router, engine, _ = _make_router_with_facts(tmpdir, {
             "cam1_last_detection": {
                 "value": "7 elk",
                 "timestamp": _fresh_ts(),
@@ -445,10 +382,10 @@ def test_tier0_intercepts_camera_query():
                 "stale_after_seconds": 86400,
             }
         })
-        response = router.route("sender1", "what did cam1 detect last")
+        response = _say(router, "what did cam1 detect last")
         assert response is not None
         assert "elk" in response
-        assert wiki.query_called is False
+        assert not engine.calls
 
 
 def test_tier0_stale_fact_includes_caveat():
@@ -463,15 +400,15 @@ def test_tier0_stale_fact_includes_caveat():
                 "stale_after_seconds": 3600,
             }
         })
-        response = router.route("sender1", "temperature")
+        response = _say(router, "temperature")
         assert response is not None
         assert "STALE" in response
 
 
 def test_tier0_misses_non_sensor_query():
-    """Non-sensor query falls through Tier 0 to wiki."""
+    """Non-sensor query goes to the model."""
     with tempfile.TemporaryDirectory(prefix="delfi-test-") as tmpdir:
-        router, wiki, _ = _make_router_with_facts(tmpdir, {
+        router, engine, _ = _make_router_with_facts(tmpdir, {
             "temperature_f": {
                 "value": -4.2,
                 "unit": "°F",
@@ -479,27 +416,26 @@ def test_tier0_misses_non_sensor_query():
                 "source": "weather-station",
             }
         })
-        response = router.route("sender1", "tell me about elk migration patterns")
+        response = _say(router, "tell me about elk migration patterns")
         assert response is not None
         assert "-4.2" not in response
 
 
 def test_tier0_no_facts_falls_through():
-    """When FactStore is empty, query falls through to wiki."""
+    """When FactStore is empty, the model is asked."""
     with tempfile.TemporaryDirectory(prefix="delfi-test-") as tmpdir:
-        router, wiki, _ = _make_router_with_facts(tmpdir, facts=None)
-        response = router.route("sender1", "what is the temperature")
+        router, engine, _ = _make_router_with_facts(tmpdir, facts=None)
+        response = _say(router, "how long is the cedar trail?")
         assert response is not None
-        # wiki.query should have been called since Tier 0 had no facts
-        assert wiki.query_called is True
+        assert engine.calls
 
 
 def test_cmd_data_no_facts():
     with tempfile.TemporaryDirectory(prefix="delfi-test-") as tmpdir:
         router, _, _ = _make_router_with_facts(tmpdir)
-        response = router.route("sender1", "!data")
+        response = _say(router, "!data")
         assert response is not None
-        assert "No sensor data" in response
+        assert "No live readings" in response
 
 
 def test_cmd_data_with_facts():
@@ -512,7 +448,7 @@ def test_cmd_data_with_facts():
                 "source": "weather-station",
             }
         })
-        response = router.route("sender1", "!data")
+        response = _say(router, "!data")
         assert response is not None
         assert "Temperature F" in response
         assert "-4.2" in response
@@ -521,10 +457,8 @@ def test_cmd_data_with_facts():
 def test_router_without_fact_store_still_works():
     """Router without fact_store kwarg must still work."""
     with tempfile.TemporaryDirectory(prefix="delfi-test-") as tmpdir:
-        cfg = _make_cfg(tmpdir)
-        # No fact_store kwarg — should default to None
-        router = Router(cfg, MockWiki(), MockPeerCache(), MockGossipDir())
-        response = router.route("sender1", "!ping")
+        router = make_router(tmpdir)
+        response = _say(router, "!ping")
         assert "pong" in response.lower()
 
 
@@ -654,7 +588,7 @@ def test_cmd_data_with_unparseable_timestamp_replies():
         router, _, _ = _make_router_with_facts(tmpdir, {
             "temperature": {"value": 3, "source": "s", "timestamp": "garbage"},
         })
-        assert "STALE" in router.route("sender1", "!data")
+        assert "STALE" in _say(router, "!data")
 
 
 # ---------------------------------------------------------------------------
