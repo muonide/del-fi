@@ -9,7 +9,7 @@ community infrastructure — contributions of all kinds are welcome.
 
 - **Bug fixes** — see open issues labelled `bug`
 - **New mesh adapter** — add support for a new radio protocol
-- **Knowledge base templates** — improve `examples/` for new oracle types
+- **Knowledge base templates** — improve `examples/` for new kinds of nodes
 - **Documentation** — improve README, examples, or `.claude/` specs
 - **Testing** — add test cases, especially for edge cases in the formatter
 - **Hardware testing** — reports from real deployments on new hardware
@@ -19,13 +19,13 @@ community infrastructure — contributions of all kinds are welcome.
 ## Development setup
 
 ```bash
-git clone https://github.com/geodesic-glitch/del-fi.git
+git clone https://github.com/muonide/del-fi.git
 cd del-fi
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-# Run tests (no hardware or Ollama required)
+# Run tests (no radio or model needed)
 python -m unittest discover -s tests -t .
 
 # Simulator mode (no radio hardware required)
@@ -37,22 +37,14 @@ The test suite mocks all external dependencies.
 
 ---
 
-## Read the spec first
+## Read this first
 
-Before making non-trivial changes, read the relevant spec file:
+[`.claude/claude.md`](../.claude/claude.md) explains how the parts fit and the
+rules that hold everywhere. The top of each module has its own explanation.
 
-| Changing | Read |
-|----------|------|
-| Knowledge retrieval | `.claude/spec-knowledge.md` |
-| Mesh adapters | `.claude/spec-mesh.md` |
-| Query routing / commands | `.claude/spec-router.md` |
-| Response formatting | `.claude/spec-formatter.md` |
-| Memory / board / facts | `.claude/spec-memory.md` |
-| Config system | `.claude/spec-config.md` |
-| Brand / tone | `.claude/brand.md` |
-
-The master spec is `.claude/claude.md`. It covers architecture, conventions,
-and the testing contract.
+Changing how questions are answered? Play the scripted visits before and
+after, with a real model: `python main.py --bench
+examples/DAWN-CHORUS/conversations.yaml`.
 
 ---
 
@@ -74,10 +66,9 @@ and the testing contract.
 ## Adding a new command
 
 1. Add an entry to `self._commands` in `Router.__init__` (`del_fi/core/router.py`)
-2. Implement `_cmd_<name>(self, sender: str, args: str) -> str`
-3. Return plain text of any length — long output is split into messages
-   with `!more` automatically
-4. Update `_cmd_help()` text to include the new command
+2. Implement `_cmd_<name>(self, sender: str, arg: str) -> str`
+3. Return plain text of any length; the router splits it
+4. Add it to the README
 5. Add tests in `tests/test_router.py`
 
 ---
@@ -100,7 +91,7 @@ and the testing contract.
 - [ ] Tests pass: `python -m unittest discover -s tests -t .` (CI runs 3.10–3.13)
 - [ ] New behaviour has test coverage
 - [ ] No internet calls added (offline-first constraint)
-- [ ] Formatter is still called before every radio send
+- [ ] Every message still fits in `max_response_bytes`
 - [ ] `config.yaml` is not committed (only `config.example.yaml`)
 - [ ] Added/updated `config.example.yaml` if new config keys were introduced
 
@@ -112,7 +103,7 @@ Use the **Bug Report** issue template. Include:
 - Hardware (Raspberry Pi model, PC, etc.)
 - OS and Python version
 - Mesh adapter type (Meshtastic serial/TCP/BLE, simulator)
-- Ollama model being used
+- The chat model, and Ollama or LiteRT-LM
 - Full error output and relevant log lines
 
 ---

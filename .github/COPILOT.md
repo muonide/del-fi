@@ -1,75 +1,16 @@
-# Del-Fi — AI Agent Instructions
+# Del-Fi, for AI agents
 
-**Read `.claude/claude.md` first.** It is the authoritative project specification.
-Sub-module specs are in `.claude/spec-*.md`. Brand guidelines in `.claude/brand.md`.
-This file is a concise onboarding summary; all detail lives in `.claude/`.
+**Read `.claude/claude.md` first.** It explains what Del-Fi is, the rules
+that hold everywhere, and how the parts work together. Settings are in
+`.claude/spec-config.md`, radios in `.claude/spec-mesh.md`.
 
----
+- Run `python -m unittest discover -s tests -t .` before and after a change.
+- Every message must fit in `max_response_bytes`.
+- No internet calls at runtime. No answers from the model's own knowledge.
+- Never commit `config.yaml`, `menu.yaml` or `knowledge/`.
 
-## What this project is
-
-Del-Fi is an offline AI oracle daemon for LoRa mesh radio networks. It bridges
-Meshtastic radios (MeshCore: stub) with locally-hosted LLMs (via Ollama) and a
-compiled wiki knowledge base. Everything runs on local hardware — no internet,
-no cloud.
-
-The single hardest constraint: **every response must be ≤ 230 bytes** (LoRa limit).
-
----
-
-## Key files
-
-| File | Purpose |
-|------|---------|
-| `.claude/claude.md` | Master spec — architecture, conventions, testing contract |
-| `.claude/spec-knowledge.md` | LLM Wiki knowledge system (primary architectural change) |
-| `.claude/spec-router.md` | Query routing, command dispatch, tier hierarchy |
-| `.claude/spec-mesh.md` | Radio adapters (Meshtastic, MeshCore, Simulator) |
-| `.claude/spec-formatter.md` | 230-byte enforcement, truncation, chunking |
-| `.claude/spec-memory.md` | Conversation memory, message board, FactStore |
-| `.claude/spec-config.md` | All config keys, types, defaults, oracle profiles |
-| `.claude/brand.md` | Visual identity, response tone, oracle persona types |
-| `main.py` | Entrypoint (`--simulator`, `--build-wiki`, `--lint-wiki`, `--gui`) |
-| `del_fi/core/dispatcher.py` | Main loop: rate limit, question queue, worker thread |
-| `del_fi/core/router.py` | Commands and the tier hierarchy |
-| `del_fi/core/knowledge.py` | WikiEngine: build, passage retrieval, lint, watcher |
-| `config.example.yaml` | Portable config template (commit this; not `config.yaml`) |
-| `CHANGELOG.md` | What changed per version |
-
-> **Current state (v0.3):** the `del_fi/` package *is* the codebase; there are no
-> root-level modules besides `main.py`. The `.claude/` specs describe what is
-> built — anything they mark "planned" or "roadmap" (peer Q&A sync, MeshCore,
-> `patch()`, asyncio) is not.
-
----
-
-## Before making changes
-
-1. Read the relevant `.claude/spec-*.md` for the module you are touching.
-2. Check the testing contract in `.claude/claude.md §11`.
-3. Run `python -m unittest discover -s tests -t .` to confirm no regressions.
-4. The formatter always runs last before a radio send — never bypass it.
-
----
-
-## Hard constraints (never violate)
-
-- **230-byte limit** — every outbound radio message, always, no exceptions.
-- **Offline-first** — no HTTP calls to external services at runtime.
-- **No hallucination** — LLM answers only from retrieved passages; if nothing
-  matches, the next tier or the fallback message answers. Never fall back to the
-  model's training knowledge, and never claim "no docs" when the model failed.
-
----
-
-## What not to do
-
-- Do not add runtime internet calls of any kind.
-- Do not modify `knowledge/` or `wiki/` (deployment-specific, gitignored).
-- Do not commit `config.yaml` — use `config.example.yaml`.
-- Do not introduce asyncio — threading model is current; async is Phase 3.
-- Do not skip the formatter when constructing radio responses.
-- Do not answer from the LLM's training knowledge — only from retrieved context.
+The rest of this file is the original vision, kept for where the project may
+go. Where it differs from the code or `.claude/claude.md`, those are right.
 
 ---
 
@@ -80,32 +21,15 @@ The guiding principle is **radical simplicity**. A non-developer maker who can f
 ## Philosophy
 
 - **Ship the 500-line script first.** The MVP is a single Python file with a core loop. Do not build frameworks, plugin systems, or abstractions until the core loop is solid and tested.
-- **Boring technology.** Python, Ollama, ChromaDB, Meshtastic Python API. No exotic dependencies. No Rust rewrites. No custom inference engines. Every dependency should be installable with pip or a single curl command.
-- **Degrade gracefully.** If Ollama crashes, keep answering commands and say honestly that the model is unreachable. If the radio disconnects, reconnect automatically. If the vector store is missing, keyword search still works. Never crash the daemon.
+- **Boring technology.** Python, Ollama, Meshtastic Python API. No exotic dependencies. No Rust rewrites. No custom inference engines. Every dependency should be installable with pip or a single curl command.
+- **Degrade gracefully.** If Ollama crashes, keep answering commands and say honestly that the model is unreachable. If the radio disconnects, reconnect automatically. If the search model is missing, search by words still works. Never crash the daemon.
 - **Respect the channel.** LoRa is a shared, low-bandwidth medium. Every byte transmitted is airtime stolen from the mesh. Responses must be maximally compressed. Never send unnecessary messages.
 - **No cloud, no phoning home, no telemetry.** This runs air-gapped by design.
 - **Terminal aesthetic.** This is a BBS, not a SaaS product. Box-drawing characters, monospaced type, DOS-style status frames, green-on-black energy. The interface should feel like discovering something in the wild, not signing up for a service.
 
-## Architecture (v0.3)
-
-One process, threads plus `queue.Queue` (no asyncio):
-
-```
-[LoRa Radio] <--> [MeshAdapter] --inbox--> [Dispatcher] --commands (inline)--> [Router]
-                  reconnect                 rate limit,  --questions--> worker --> [Router]
-                  supervisor                bounded queue                            |
-                                                   Tier 0 facts · Tier 1 wiki · Tier 2 peers · Tier 3 gossip
-                                                                          [Formatter] ≤ 230 B
-```
-
-Module-by-module detail lives in the specs: adapters in `spec-mesh.md`,
-dispatcher/router/tiers in `spec-router.md`, retrieval in `spec-knowledge.md`,
-formatting in `spec-formatter.md`, memory/board/facts in `spec-memory.md`,
-every config key in `spec-config.md`.
-
 ## Del-Fi Net: The Knowledge Mesh
 
-> **v0.3 status:** Tier 3 gossip (announcements + referrals) is implemented and
+> **Status:** Tier 3 gossip (announcements + referrals) is implemented and
 > opt-in. Tier 2 storage (`PeerCache`, trust by node ID) exists, but the sync
 > protocol that fills it does not yet. The design below is the target.
 
@@ -472,13 +396,12 @@ Python 3.10–3.13). The notes below are from the original plan; the suite now
 covers every module in `del_fi/`, including the dispatcher, adapters (via
 fakes), peers/gossip and the GUI.
 
-- `formatter.py` is pure functions — easy to test. Cover: sentence boundary detection, byte count accuracy, markdown stripping, `!more` indicator placement, provenance tag insertion.
 - `router.py` command parsing — cover all `!` commands, unknown commands, edge cases.
 - `peers.py` cache and gossip operations — insert, retrieve, expire, trust by node ID.
 
 ### Integration Tests
 
-- `knowledge.py` against a temp wiki and a fake Ollama client. Verify: build, passage selection within budget, pruning, lint.
+- The library, search and a fake model. See `tests/`.
 - Full pipeline: synthetic message in → formatted response out (simulator mode).
 
 ## Reference Hardware

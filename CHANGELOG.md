@@ -1,6 +1,53 @@
 # Changelog
 
-## Unreleased
+## 0.4.0: a library you can text
+
+Del-Fi is now something to browse as well as ask. Your documents show up as
+numbered menus and pages, the way a BBS did, and a question can be typed at
+any point.
+
+### For visitors
+
+- **Menus and pages.** Send a number to open a line, `0` to go back, `M` for
+  more, or a topic's name to jump to it. None of this uses a model.
+- **Conversations that follow.** "How long is it?" is about the page you're
+  on. Answers are one or two sentences and name the pages to read next.
+- **No waiting between questions.** The one-question-per-30-seconds rule is
+  gone; only a flood is slowed down. If an answer takes long you hear so,
+  with the pages already found.
+- Messages are at most 200 bytes. The old 230 was more than an encrypted
+  Meshtastic message can hold.
+
+### For owners
+
+- **One-command install:** `install.sh`.
+- **PDFs** can be loaded, along with Markdown and text, in folders.
+- **No wiki to build.** Documents are read directly and changes show up
+  within half a minute.
+- **A new page in the browser** (`--gui`) shows every menu and page as
+  visitors get it. Upload documents, rename, reorder and hide pages, and fix
+  the text of a PDF.
+- **Any board.** Del-Fi picks models for the board it's on. Boards too small
+  for a good chat model answer by quoting the best page.
+- **Faster.** Pages are read by the model as soon as someone opens them, and
+  conversations are continued instead of read again.
+- **LiteRT-LM** can run the model instead of Ollama (`install.sh --fast`).
+  Not yet tested with the real model on a Pi.
+- `--check` prints the menus. `--bench` plays scripted visits and checks the
+  replies.
+
+### Upgrading from 0.3
+
+- Your `config.yaml` works. Settings that are gone are named in the log.
+- Run `pip install -r requirements.txt` again: chromadb and the ollama
+  package are no longer needed, PyMuPDF is new.
+- `--build-wiki` and `--lint-wiki` are gone. The `wiki/` and `vectorstore/`
+  folders can be deleted.
+- If your config names a model, that model is still used. Remove the `model`
+  line to let Del-Fi choose.
+- For search by meaning, run `ollama pull embeddinggemma`.
+
+## Before 0.4 (not released)
 
 Tools for testing on real hardware: see where each answer's time goes,
 whether each reply reached its recipient, and which model suits the machine.

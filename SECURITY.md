@@ -10,8 +10,8 @@ attack surface is:
 - **The sensor feed** — externally written `sensor_feed.json` file
 - **Peer-cached answers** — Q&A content from peer nodes
 
-Known mitigations are documented in `.claude/spec-memory.md` (board injection
-filtering) and `.claude/spec-knowledge.md` (peer trust model).
+Known mitigations are documented in `.claude/spec-board-facts.md` (board
+injection filtering).
 
 ## Reporting a vulnerability
 
@@ -38,8 +38,9 @@ production web service. The deployment model assumes:
 - **The radio is untrusted.** Any mesh node can send a message. Rate limiting
   and content filtering are the primary defences.
 - **The operator's knowledge files are trusted.** Files in `knowledge/` are
-  loaded directly without sanitisation. Do not put untrusted content there.
-- **The LLM is local.** There is no remote API key to steal. Ollama runs
+  loaded directly without sanitisation. Do not put untrusted content there,
+  and nothing private: anyone on the mesh can read all of it.
+- **The LLM is local.** There is no remote API key to steal. Models run
   entirely on the operator's hardware.
 - **Peer nodes are semi-trusted.** Peer-cached answers are labelled with the
   source node. Only hardware node IDs listed in `mesh_knowledge.peers` can
@@ -57,6 +58,6 @@ production web service. The deployment model assumes:
 
 ## Out of scope
 
-- Vulnerabilities in Ollama, ChromaDB, or Meshtastic firmware
+- Vulnerabilities in Ollama, LiteRT-LM, PyMuPDF, or Meshtastic firmware
 - Attacks requiring physical access to the host machine
 - General LLM hallucination (this is a known limitation, not a security bug)

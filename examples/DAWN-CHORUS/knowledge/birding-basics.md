@@ -48,7 +48,7 @@ The Great Backyard Bird Count takes place over four days in mid-February, and an
 
 ### Commands
 
-Send DAWN-CHORUS a direct message from any Meshtastic app. Ask questions in plain words, such as "what sounds like a flute spiralling upward?". Useful commands: !data shows the listening station's live detections; !board shows recent sightings posted by visitors; !post followed by a message adds your own sighting; !topics lists what the node knows about; !more sends the next part of a long answer. The node answers one question per sender every 30 seconds.
+Send DAWN-CHORUS a direct message from any Meshtastic app. Ask questions in plain words, such as "what sounds like a flute spiralling upward?". Or read along by number: send a number to open that line, 0 to go back, M for the rest of a page. Useful commands: !data shows the listening station's live detections; !board shows recent sightings posted by visitors; !post followed by a message adds your own sighting.
 
 ### Asking About Live Detections
 

@@ -7,7 +7,7 @@ Recent events, reports, and neighborhood activity logged by community members vi
 ## Apr 22, 2026
 
 **08:15 · Maplewood Branch Library (node location)**
-MAPLEWOOD-ORACLE knowledge base updated with new LLM-compiled wiki. Run `!topics` to see all available topics. Node uptime: 18 days since last restart.
+MAPLEWOOD-ORACLE library updated. Send 0 to see all topics. Node uptime: 18 days since last restart.
 
 **09:40 · Community Park (Oak & 50th)**
 Spring Clean-Up Day setup underway. Volunteer check-in at the park shelter from 9am–noon. Gloves, bags, and grabbers provided. Rain is forecast at 2pm — bring a layer. 47 volunteers signed up as of this morning.
@@ -42,7 +42,7 @@ Season opening day. All 42 plots claimed; 4 ADA beds also occupied. Plot holders
 Fire Station 14 hosting open house Saturday Apr 26, 10am–1pm. Free home fire safety assessments and CPR demo. All ages welcome. See local-resources.md for station contact info.
 
 **19:00 · MNA Monthly Meeting — Library Community Room**
-Meeting recap: (1) Spring Clean-Up Day confirmed for Apr 22. (2) Traffic-calming proposal for Garfield Ave between 49th and 53rd approved — city to install raised crosswalks and signage by June. (3) Digital Commons reported MAPLEWOOD-ORACLE wiki upgrade complete.
+Meeting recap: (1) Spring Clean-Up Day confirmed for Apr 22. (2) Traffic-calming proposal for Garfield Ave between 49th and 53rd approved — city to install raised crosswalks and signage by June. (3) Digital Commons reported MAPLEWOOD-ORACLE upgrade complete.
 
 ---
 

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del-Fi NET</title>
-<meta name="description" content="Del-Fi — Community AI Oracle over LoRa Mesh Radio. No internet, no cloud, no accounts.">
+<meta name="description" content="Del-Fi — A small library you can text over LoRa radio. No internet, no cloud, no accounts.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -234,7 +234,7 @@
 
 <!-- Status bar -->
 <div class="statusbar">
-  <span>DEL-FI NET v0.3</span>
+  <span>DEL-FI NET v0.4</span>
   <span id="clock"></span>
 </div>
 
@@ -254,15 +254,15 @@
 <span class="green">          ██║ ╚███║ ████████╗     ██║</span>
 <span class="green">          ╚═╝  ╚══╝ ╚═══════╝     ╚═╝</span>
 <span class="dim"> ·  ·  · ─── ·  · ── ·  ─── ·  · ── ·  ·  · ─── ·</span>
-<span class="yellow">      local AI oracle over LoRa mesh radio</span>
+<span class="yellow">      a small library you can text by radio</span>
 <span class="dim"> ·  ─── ·  ·  · ── ·  ·  ─── ·  · ── ·  ·  · ── ·</span>
 </pre>
 </section>
 
 <!-- Nav -->
 <div class="nav-row">
-  <a href="https://github.com/geodesic-glitch/del-fi" target="_blank" rel="noopener"><span class="nav-key">G</span><span class="nav-label"> GitHub</span></a>
-  <a href="https://github.com/geodesic-glitch/del-fi#readme" target="_blank" rel="noopener"><span class="nav-key">D</span><span class="nav-label"> Docs</span></a>
+  <a href="https://github.com/muonide/del-fi" target="_blank" rel="noopener"><span class="nav-key">G</span><span class="nav-label"> GitHub</span></a>
+  <a href="https://github.com/muonide/del-fi#readme" target="_blank" rel="noopener"><span class="nav-key">D</span><span class="nav-label"> Docs</span></a>
   <a href="#"><span class="nav-key">C</span><span class="nav-label"> Discord</span></a>
 </div>
 
@@ -272,15 +272,13 @@
 <section class="box">
   <span class="box-title cyan">WHAT IS THIS</span>
   <pre>
-Drop documents into a folder. Connect a <span class="white">$30 radio</span>. Your neighborhood now has an AI oracle -- no internet, no cloud, no accounts.
+Drop PDFs and Markdown files into a folder. Connect a <span class="white">$30 radio</span>. Anyone on the mesh can now browse them like an old BBS, or ask a question -- no internet, no cloud, no accounts.
 
-A Del-Fi node is a <span class="white">Meshtastic radio</span> plus a small computer. When someone sends it a DM, Del-Fi finds the relevant passages in your docs, asks a <span class="white">local LLM</span>, and replies within the <span class="yellow">230-byte</span> LoRa limit -- everything on your hardware. With gossip on, nodes point people to each other, so every node added makes the whole net more useful.
+A Del-Fi node is a <span class="white">Meshtastic radio</span> plus a small computer. Folders become topics, headings become pages, and a single number opens each one. Menus and pages are your own words: they arrive at once, need no AI, and can't be made up.
 
-Have a script write sensor readings to a JSON feed and the <span class="white">FactStore</span> answers measurement questions directly -- no LLM, no made-up numbers.
+Type a question instead, and a small <span class="white">local model</span> answers in a sentence or two from the page you're reading. If your documents don't say, it says so.
 
-Drop documents into <span class="white">knowledge/</span>, run <span class="white">--build-wiki</span> once, and the LLM compiles them into a wiki: a page per document, with titles and tags. At question time the wiki finds the right documents, and only their most relevant sections go to the model -- so even a 1B model gets short, focused context. Edit a document and the running node recompiles its page.
-
-<span class="dim">One Python package. Three core dependencies. Runs fully offline.</span>
+<span class="dim">One Python package. Runs fully offline on a Raspberry Pi.</span>
 </pre>
 </section>
 
@@ -293,15 +291,13 @@ Drop documents into <span class="white">knowledge/</span>, run <span class="whit
 <section class="box box-fixed">
   <span class="box-title green">HARDWARE</span>
   <pre>
-<span class="white">COMPUTE (pick one)</span>                         <span class="white">RADIO</span>
-
-  Raspberry Pi 5 8GB .... ~$80            Any Meshtastic
-  Jetson Orin Nano ...... ~$249           LoRa radio.
-  Mac Mini M4 ........... ~$499           Heltec V3 is ~$20.
-
-  <span class="dim">On a Pi, start with a 1B model;         Antenna placement matters
-  bigger ones answer better, slower.      more than radio choice.
-  --bench times them on your hardware.</span>
+<span class="white">COMPUTE</span>                                    <span class="white">RADIO</span>
+  Raspberry Pi 5 8GB ... all of it        Any Meshtastic
+  Raspberry Pi 4 ....... menus, pages,    LoRa radio.
+                         quoted answers   Heltec V3 is ~$20.
+  Older and smaller .... menus, pages     Antenna placement matters
+  <span class="dim">Del-Fi sees which board it's on         more than radio choice.</span>
+  <span class="dim">and picks what fits.</span>
 </pre>
 </section>
 
@@ -309,21 +305,12 @@ Drop documents into <span class="white">knowledge/</span>, run <span class="whit
 <section class="box">
   <span class="box-title magenta">QUICK START</span>
   <pre>
-<span class="dim">  $</span> <span class="green">curl -fsSL https://ollama.com/install.sh | sh</span>
-<span class="dim">  $</span> <span class="green">ollama pull gemma4:e4b && ollama pull nomic-embed-text</span>
-<span class="dim">  $</span> <span class="green">git clone https://github.com/geodesic-glitch/del-fi.git && cd del-fi</span>
-<span class="dim">  $</span> <span class="green">python3 -m venv venv && . venv/bin/activate</span>
-<span class="dim">  $</span> <span class="green">pip install -r requirements.txt</span>
-<span class="dim">  $</span> <span class="green">cp config.example.yaml config.yaml</span>  <span class="dim"># set node_name and model</span>
-<span class="dim">  $</span> <span class="green">python main.py --build-wiki</span>  <span class="dim"># compile knowledge/ → wiki/</span>
-<span class="dim">  $</span> <span class="green">python main.py</span>
+<span class="dim">  $</span> <span class="green">curl -fsSL https://raw.githubusercontent.com/muonide/del-fi/main/install.sh | bash</span>
 
-  Edit config.yaml to set node_name, model, and personality.
-  Drop .md or .txt files into knowledge/ and re-run --build-wiki.
-  Everything else has sensible defaults.
+  Put .pdf, .md or .txt files into ~/del-fi/knowledge/
 
-  <span class="dim">No radio? Test with:</span>  python main.py --simulator
-  <span class="dim">Time the answers:</span>     python main.py --bench
+  <span class="dim">Try it without a radio:</span>  venv/bin/python main.py --simulator
+  <span class="dim">Arrange your menus:</span>      venv/bin/python main.py --gui
 </pre>
 </section>
 
@@ -334,12 +321,12 @@ Drop documents into <span class="white">knowledge/</span>, run <span class="whit
 <pre class="yellow"> CONNECT</pre>
 <br>
 
-<a href="https://github.com/geodesic-glitch/del-fi" class="link-block" target="_blank" rel="noopener">
+<a href="https://github.com/muonide/del-fi" class="link-block" target="_blank" rel="noopener">
   <span class="link-title">[G] Source Code</span>
-  <span class="link-desc"> -- github.com/geodesic-glitch/del-fi</span>
+  <span class="link-desc"> -- github.com/muonide/del-fi</span>
 </a>
 
-<a href="https://github.com/geodesic-glitch/del-fi#readme" class="link-block" target="_blank" rel="noopener">
+<a href="https://github.com/muonide/del-fi#readme" class="link-block" target="_blank" rel="noopener">
   <span class="link-title">[D] Documentation</span>
   <span class="link-desc"> -- install, config, peering, architecture, troubleshooting</span>
 </a>
@@ -389,29 +376,30 @@ Drop documents into <span class="white">knowledge/</span>, run <span class="whit
   <pre>
 <span class="dim">── SALMONBERRY CREEK PRESERVE · node: DAWN-CHORUS ───────────────────</span>
 
-<span class="green">you&gt;</span>  what's singing right now?
-<span class="cyan">node&gt;</span> DAWN-CHORUS: Singing Now: Pacific Wren 7:44, Song Sparrow 7:43, Chestnut-backed Chickadee 7:43, Spotted Towhee 7:42, Red-breasted Nuthatch 7:41, Black-capped Chickadee 7:40 (birdnet-pi, 1m ago)
+<span class="green">you&gt;</span>  trails
+<span class="cyan">node&gt;</span> TRAILS
+      1 Creek Loop
+      2 Cedar Trail
+      3 Marsh Boardwalk
+      4 Meadow Path
+      5 Snag Overlook
+      0 back
 
-<span class="green">you&gt;</span>  I heard a bird that goes fee-bee
-<span class="cyan">node&gt;</span> That's a Black-capped Chickadee: a clear two-note whistle, the second note lower. Males sing it from January on. Whistle it back and one may answer.
-      <span class="dim">---
-      DAWN-CHORUS: birds of Salmonberry Creek. !data = live detections</span>
+<span class="green">you&gt;</span>  2
+<span class="cyan">node&gt;</span> CEDAR TRAIL
+      0.8 miles through the Cedar Forest, with roots and two footbridges; can be muddy October to May. Quietest trail on the preserve and the best for owls at dusk. No dogs.
+      0 back
 
-<span class="green">you&gt;</span>  something is making a long eerie whistle in the cedars
-<span class="cyan">node&gt;</span> Likely a Varied Thrush: one long, buzzy whistle on a single pitch, then a pause and another on a new pitch. The first of the autumn was heard on the Cedar Trail on Sep 23.
+<span class="green">you&gt;</span>  can I bring my dog?
+<span class="cyan">node&gt;</span> No. Dogs are not allowed on the Cedar Trail.
+      See: 1 Dogs, 2 Meadow Path
 
-<span class="green">you&gt;</span>  any owls tonight?
-<span class="cyan">node&gt;</span> DAWN-CHORUS: Owls Tonight: since 18:00: Barred Owl (3), Western Screech-Owl (1); last at 4:12 (birdnet-pi, 1m ago)
+<span class="green">you&gt;</span>  ok where can we go then?
+<span class="cyan">node&gt;</span> The Meadow Path allows leashed dogs.
 
-<span class="green">you&gt;</span>  big woodpecker on a dead tree, what is it?
-<span class="cyan">node&gt;</span> Could be a Pileated Woodpecker or a Northern Flicker. Pileated is crow-sized and black with a red crest; a flicker is brown with a spotted belly. Which was it?
-
-<span class="green">you&gt;</span>  black with a red crest
-<span class="cyan">node&gt;</span> Black with a red crest: that's a Pileated Woodpecker, the biggest woodpecker here. A pair has been chopping a big new hole by Cedar Trail footbridge 2 this month.
-
-<span class="dim">Live answers come straight from a BirdNET-Pi listening station.
-Identifications come from the knowledge base via the local LLM.
-Full example: </span><a href="https://github.com/geodesic-glitch/del-fi/tree/main/examples/DAWN-CHORUS" target="_blank" rel="noopener">examples/DAWN-CHORUS</a>
+<span class="dim">Real output. Only the last two replies used the model
+(Gemma 4 E2B).</span>
+<span class="dim">Full example: </span><a href="https://github.com/muonide/del-fi/tree/main/examples/DAWN-CHORUS" target="_blank" rel="noopener">examples/DAWN-CHORUS</a>
 </pre>
 </section>
 
@@ -421,34 +409,11 @@ Full example: </span><a href="https://github.com/geodesic-glitch/del-fi/tree/mai
 <section class="box box-fixed">
   <span class="box-title blue">ARCHITECTURE</span>
   <pre>
-<span class="dim">[LoRa Radio]</span> &lt;--serial/tcp--&gt; <span class="dim">[Mesh Adapter]</span> &lt;--&gt; <span class="dim">[Dispatcher]</span> &lt;--&gt; <span class="dim">[Router]</span>
-                                     |               |               |
-                              <span class="dim">(meshtastic)</span>   <span class="dim">rate limit,</span>     Tier 0  <span class="white">FactStore</span>   sensor feed, no LLM
-                                             <span class="dim">queue</span>           Tier 1  <span class="white">WikiEngine</span>  wiki search + best source passages
-                                                           Tier 2  <span class="white">PeerCache</span>   trusted peer Q&amp;A
-                                                           Tier 3  <span class="white">GossipDir</span>   referrals only
-
-<span class="white">main.py</span> ................. entry point: daemon, --simulator, --build-wiki, --lint-wiki, --bench, --gui
-<span class="white">del_fi/</span>
-  <span class="dim">config.py</span> ............. YAML loading, validation, oracle profiles
-  <span class="dim">bench.py</span> .............. --bench: time answers to a list of questions
-  <span class="dim">core/</span>
-    <span class="white">dispatcher.py</span> ........ main loop: rate limit, question queue, worker thread
-    <span class="white">knowledge.py</span> ......... WikiEngine: compile knowledge/ → wiki/, passage retrieval, lint
-      <span class="dim">knowledge/</span> .......... raw source docs (human-owned, gitignored)
-      <span class="dim">wiki/</span> ............... LLM-compiled pages, rebuilt via --build-wiki
-    <span class="white">router.py</span> ........... command dispatch, tier routing, !more buffer
-    <span class="white">formatter.py</span> ........ 230-byte enforcement, UTF-8 safety, chunking
-    <span class="white">facts.py</span> ............ FactStore: sensor feed, Tier 0 fast path
-      <span class="dim">cache/sensor_feed.json</span>  external scripts write readings here
-    <span class="white">peers.py</span> ............ PeerCache (Tier 2) + GossipDirectory (Tier 3)
-    <span class="white">memory.py</span> ........... per-sender conversation history, TTL
-    <span class="white">board.py</span> ............ community message board, !post / !board
-  <span class="dim">mesh/</span>
-    <span class="dim">base.py</span> ............. abstract MeshAdapter interface
-    <span class="dim">meshtastic_adapter.py</span>  Meshtastic radios (serial/TCP/BLE), auto-reconnect
-    <span class="dim">meshcore_adapter.py</span>    MeshCore radios (stub -- not functional yet)
-    <span class="dim">simulator.py</span> ........ stdin/stdout for development
+<span class="dim">[LoRa Radio]</span> &lt;--&gt; <span class="dim">[Mesh Adapter]</span> &lt;--&gt; <span class="dim">[Dispatcher]</span> &lt;--&gt; <span class="dim">[Router]</span>
+                                        |              |-- <span class="white">Library</span>  menus and pages, no AI
+                                  <span class="dim">questions</span>          |-- <span class="white">Search</span>   by words and meaning
+                                  <span class="dim">wait in line</span>       |-- <span class="white">Model</span>    Ollama or LiteRT-LM
+                                                       |-- <span class="white">Sensors</span>  live readings, no AI
 </pre>
 </section>
 
@@ -463,8 +428,8 @@ Full example: </span><a href="https://github.com/geodesic-glitch/del-fi/tree/mai
 document.addEventListener('keydown', function(e) {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   var key = e.key.toLowerCase();
-  if (key === 'g') window.open('https://github.com/geodesic-glitch/del-fi', '_blank');
-  if (key === 'd') window.open('https://github.com/geodesic-glitch/del-fi#readme', '_blank');
+  if (key === 'g') window.open('https://github.com/muonide/del-fi', '_blank');
+  if (key === 'd') window.open('https://github.com/muonide/del-fi#readme', '_blank');
 });
 
 function updateClock() {
