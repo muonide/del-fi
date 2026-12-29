@@ -1,22 +1,20 @@
 # --- Runtime state: per-deployment, never commit ---
-vectorstore/
-wiki/
 cache/
 gossip/
 seen_senders.txt
-conversation_memory.json
 board.json
 *.log
 
 # --- Config: user-specific, contains local paths ---
 # Commit config.example.yaml instead. See examples/ for deployment templates.
 config.yaml
+config.yaml.bak
 
 # --- Knowledge: deployment-specific raw source documents ---
 # Operators keep their private knowledge files local; they are not portable.
 # See examples/ for templates and the GUIDE.md for authoring guidelines.
-knowledge/*.md
-knowledge/*.txt
+/knowledge/
+/menu.yaml
 
 # --- Python ---
 __pycache__/
@@ -27,6 +25,7 @@ dist/
 build/
 .venv/
 venv/
+/litert/
 
 # --- IDE ---
 .vscode/

@@ -28,7 +28,7 @@ from collections import OrderedDict
 from del_fi.core.ask import Asker, Talk
 from del_fi.core.board import Board
 from del_fi.core.facts import FactStore
-from del_fi.core.formatter import byte_len, paginate
+from del_fi.core.formatter import byte_len
 from del_fi.core.fsutil import write_atomic
 from del_fi.core.peers import GossipDirectory, PeerCache
 from del_fi.core.screens import answer_parts, choice_screen, menu_screen, pack, page_parts
@@ -504,7 +504,7 @@ class Router:
     def _fit(self, text: str) -> str:
         if byte_len(text) <= self.limit:
             return text
-        return paginate(text, self.limit)[0]
+        return pack(text, self.limit)[0]
 
     def _mark_seen(self, sender: str) -> None:
         with self._lock:
