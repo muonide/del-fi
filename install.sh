@@ -134,7 +134,7 @@ make_venv() {
 find_radio() {
   local port
   for port in /dev/serial/by-id/* /dev/ttyUSB* /dev/ttyACM*; do
-    [ -e "$port" ] && { printf '%s' "$port"; return; }
+    if [ -e "$port" ]; then printf '%s' "$port"; return; fi
   done
 }
 
@@ -160,7 +160,7 @@ node_name: "$name"
 radio_port: "$port"
 YAML
   fi
-  if [ -z "$(ls -A "$DIR/knowledge")" ]; then
+  if [ -z "$(ls "$DIR/knowledge")" ]; then
     if [ -z "$EXAMPLE" ] && [ "$(ask "Load the example birding documents, to try it out? (y/n)" y)" = y ]; then
       EXAMPLE=1
     fi

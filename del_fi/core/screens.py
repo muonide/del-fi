@@ -46,9 +46,13 @@ def page_parts(node: Node, limit: int) -> list[str]:
     """A page cut into messages, the title on the first."""
     title = node.label if len(node.label) >= len(node.title) else node.title
     head = (title if byte_len(title) <= 60 else node.label).upper() + "\n"
+    # The footer of a one-part page is short, so it may fit after all.
+    room = limit - byte_len(f"\n{BACK}")
+    whole = pack(node.text, room, first=room - byte_len(head))
+    if len(whole) == 1:
+        return [f"{head}{whole[0]}\n{BACK}"]
     pieces = pack(node.text, limit - FOOTER_BYTES, first=limit - FOOTER_BYTES - byte_len(head))
     pieces[0] = head + pieces[0]
-    # A last part that fits after all: the footer of a one-part page is short.
     total = len(pieces)
     return [
         f"{p}\nM more {i}/{total}, {BACK}" if i < total else f"{p}\n{BACK}"

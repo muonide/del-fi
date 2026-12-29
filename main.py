@@ -119,7 +119,7 @@ def run_check(cfg: dict) -> int:
             show(child, depth + 1)
 
     show(tree.root, 0)
-    print(f"\n{len(tree.pages)} pages in {len(tree.root.children)} topics from {cfg['knowledge_folder']}")
+    print(f"\nPages: {len(tree.pages)}, topics: {len(tree.root.children)}, from {cfg['knowledge_folder']}")
     problems = [r for r in tree.reports if r.error or r.note]
     for r in problems:
         print(f"  {'✗' if r.error else '·'} {r.name}: {r.error or r.note}")

@@ -52,6 +52,11 @@ class TestPages(unittest.TestCase):
                 joined = "".join("".join(body).removeprefix("SAFE WATER").split())
                 self.assertEqual(joined, "".join(text.split()))
 
+    def test_page_that_just_fits_stays_whole(self):
+        head, foot = byte_len("SAFE WATER\n"), byte_len("\n0 back")
+        self.assertEqual(len(page_parts(self.page("x" * (LIMIT - head - foot)), LIMIT)), 1)
+        self.assertEqual(len(page_parts(self.page("x" * (LIMIT - head - foot + 1)), LIMIT)), 2)
+
     def test_ends_at_a_sentence(self):
         first = page_parts(self.page("This is a sentence of some length here. " * 12), LIMIT)[0]
         self.assertTrue(first.split("\nM more")[0].endswith("."))
