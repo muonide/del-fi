@@ -100,7 +100,8 @@ it?", a little for a question that names its own subject.
 
 `hardware.py` picks by board. On the 28 checked messages in
 `examples/DAWN-CHORUS/conversations.yaml`: Gemma 4 E2B 26 to 27 right,
-Qwen3.5 2B 24, Gemma 3 1B 21. The 1B's mistakes sounded certain, so boards
+Qwen3.5 2B 24, Gemma 3 1B 21, and quoting the best page with no model 22. The
+1B's mistakes sounded certain and a quote can't be made up, so boards
 that can't carry E2B quote the best page instead.
 
 ## Working on it

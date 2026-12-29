@@ -33,6 +33,7 @@ from del_fi.core.fsutil import write_atomic
 from del_fi.core.peers import GossipDirectory, PeerCache
 from del_fi.core.screens import answer_parts, choice_screen, menu_screen, pack, page_parts
 from del_fi.core.session import Session, Sessions
+from del_fi.core.text import stem_words
 from del_fi.library.library import Library, Node, Tree, find_by_name
 from del_fi.library.search import Hit, Index, VectorStore, quote
 from del_fi.llm.embed import Embedder
@@ -74,6 +75,7 @@ _WHO = re.compile(r"^(?:who|what) (?:are|r) (?:you|u)$|^what is this$|^what can 
 _ASKS = re.compile(
     r"^(?:who|what|when|where|why|how|which|whose|is|are|am|was|were|do|does|did|can|could|will|would|should|"
     r"may|might|has|have|had|any|i|i'm|my|we|there|it|they|he|she|and|but|so|if|found|need|got|saw)\b")
+_FOLLOWS_ON = re.compile(r"\b(?:it|its|that|this|there|they|them)\b|^(?:and|what about|how about)\b", re.I)
 _GO = re.compile(r"^(?:go to|open|show(?: me)?|take me to|read|jump to|tell me about|about|info on|more about)\s+")
 
 
@@ -419,13 +421,35 @@ class Router:
                 return elsewhere or a.text or "I don't have that here.", a.pages, False, a.talk
             except LLMError as e:
                 log.warning(f"no answer from the model ({e.kind}): {e}")
-        if hits and (hits[0].shared > 0.5 or hits[0].likeness >= 0.55):
-            best = hits[0]
-            follow = Talk(talk.page_id if talk else "", last=(question, ""), subject=best.node.title)
-            head = f"From {best.node.label}: "
-            text = quote(best.text, question, self.limit - 50 - byte_len(head))
-            return head + text, [h.node for h in hits], True, follow
+        best = self._page_to_quote(question, hits, talk, page, index)
+        if best:
+            node, text = best
+            follow = Talk(page.id if page else "", last=(question, ""), subject=node.title, shown={node.id})
+            head = f"From {node.label}: "
+            text = quote(text, question, self.limit - 50 - byte_len(head))
+            return head + text, [h.node for h in hits if h.node.id != node.id or not page], True, follow
         return self._elsewhere(question), nodes, False, talk
+
+    @staticmethod
+    def _page_to_quote(question, hits, talk, page, index) -> tuple[Node, str] | None:
+        """Which page answers, with no model to weigh them. What the visitor
+        is on comes first: "can I bring my dog?" asked at a trail that bans
+        dogs must not be answered with the trail that allows them."""
+        home = page
+        if home is None and talk and not talk.messages and len(talk.shown) == 1:
+            home = index.tree.get(next(iter(talk.shown)))
+        best = hits[0] if hits else None
+        if home and home.text:
+            stems = set(stem_words(question))
+            shared = len(stems & set(stem_words(home.text))) / len(stems) if stems else 0
+            elsewhere = best is not None and best.node.id != home.id and len(stems) >= 3 and best.shared > shared
+            if shared >= 0.5 and not elsewhere:
+                return home, home.text
+            if _FOLLOWS_ON.search(question) and (best is None or best.shared <= 0.5 or len(stems) < 2):
+                return home, home.text
+        if best and (best.shared > 0.5 or best.likeness >= 0.55):
+            return best.node, best.text
+        return None
 
     @staticmethod
     def _for_model(page: Node | None) -> str:

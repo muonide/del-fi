@@ -410,10 +410,12 @@ Type a question instead, and a small <span class="white">local model</span> answ
   <span class="box-title blue">ARCHITECTURE</span>
   <pre>
 <span class="dim">[LoRa Radio]</span> &lt;--&gt; <span class="dim">[Mesh Adapter]</span> &lt;--&gt; <span class="dim">[Dispatcher]</span> &lt;--&gt; <span class="dim">[Router]</span>
-                                        |              |-- <span class="white">Library</span>  menus and pages, no AI
-                                  <span class="dim">questions</span>          |-- <span class="white">Search</span>   by words and meaning
-                                  <span class="dim">wait in line</span>       |-- <span class="white">Model</span>    Ollama or LiteRT-LM
-                                                       |-- <span class="white">Sensors</span>  live readings, no AI
+
+<span class="dim">[Router]</span>
+  |-- <span class="white">Library</span> ...... menus and pages from your files, no AI
+  |-- <span class="white">Sensors</span> ...... live readings, no AI
+  |-- <span class="white">Search</span> ....... finds pages by words and meaning
+  |-- <span class="white">Model</span> ........ Ollama or LiteRT-LM, one question at a time
 </pre>
 </section>
 

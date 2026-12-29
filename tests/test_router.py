@@ -122,6 +122,18 @@ class TestQuestionsWithoutAModel(RouterTest):
         self.assertIn("1 Bleach", reply)
         self.assertIn("Wait 30 minutes", self.say("1"))
 
+    def test_the_open_page_comes_first(self):
+        self.start()
+        self.say("cedar")
+        self.assertIn("No dogs", self.say("can I bring my dog?"))
+        self.assertIn("0.8 miles", self.say("how long is it?"))
+        self.assertIn("8 drops", self.say("how much bleach per gallon of water?"))
+
+    def test_follow_up_stays_with_the_page_quoted(self):
+        self.start()
+        self.say("which trail is quietest?")
+        self.assertIn("From Cedar Trail loop: 0.8 miles", self.say("how long is it?"))
+
     def test_nothing_matches(self):
         self.start()
         self.assertIn("don't have anything", self.say("who won the football?"))
